@@ -381,7 +381,7 @@ class CalibreTest(unittest.TestCase):
     def test_delete(self):
         root = self.upload()
         db = sqlite3.connect(os.path.join(self.library, 'metadata.db'))
-        trash = 'calibre' if db.execute('PRAGMA user_version').fetchone()[0] >= 25 else 'nextcloud'
+        trash = 'calibre' if db.execute('PRAGMA user_version').fetchone()[0] >= 26 else 'nextcloud'
         db.close()
         books = self.server.books()
         self.assertEqual(trash, books['Third Book']['calibre']['trash'])
@@ -430,7 +430,7 @@ class CalibreTest(unittest.TestCase):
         shutil.copytree(self.library, library)
         db = sqlite3.connect(os.path.join(library, 'metadata.db'))
         # As a library of a Calibre before 7.0
-        db.execute('PRAGMA user_version = %d' % min(24, db.execute('PRAGMA user_version').fetchone()[0]))
+        db.execute('PRAGMA user_version = %d' % min(25, db.execute('PRAGMA user_version').fetchone()[0]))
         db.commit()
         db.close()
         root = self.upload(library)

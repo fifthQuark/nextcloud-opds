@@ -74,10 +74,11 @@ class CalibreDb {
 
     /**
      * Whether the Calibre that last opened the library keeps deleted books in a ".caltrash"
-     * folder of the library: every version since 7.0 (schema 25) does, some 6.x versions too.
+     * folder of the library: every version since 7.0 (schema 26) does, some 6.x versions too.
+     * Calibre 5 and 6 libraries have schema 25, and Calibre 5 counts the folder as a broken book.
      */
     public function hasTrash(): bool {
-        return (int)$this->db->value('PRAGMA user_version') >= 25;
+        return (int)$this->db->value('PRAGMA user_version') >= 26;
     }
 
     /**
