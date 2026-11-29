@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.13.0 – unreleased
+
+* Calibre beta: books can be deleted, one at a time from their page or several at once after
+  selecting them, and so can single files of a book. They go to Calibre's trash in the library, from
+  where Calibre restores them for 14 days, or, in libraries of a Calibre older than 7.0, to the trash
+  bin of Nextcloud.
+
 ## 1.12.0 – 2026-11-27
 
 * Calibre beta: books can be added to a Calibre library from your computer with *Add books* in the

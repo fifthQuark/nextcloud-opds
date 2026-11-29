@@ -178,6 +178,11 @@ the library folder:
   as another format; you can have it added as a separate book or left out instead. A book's page has
   *Add a file* for another format, or for a new file in place of one, which Nextcloud keeps as an
   earlier version if versions are turned on.
+* **Deleting:** a book's page has *Delete* for the whole book and a *Delete* button next to each
+  of its files, and selected books can be deleted together. As in Calibre, deleted books and files
+  go to the `.caltrash` folder of the library, where Calibre's *Restore recently deleted* finds them
+  for 14 days. Libraries last opened by a Calibre older than 7.0 have no such folder; their books go
+  to the trash bin of Nextcloud instead. The last file of a book cannot be deleted on its own.
 * **Current folder:** *Convert the current folder* turns the library folder itself into a Calibre
   library: it gets a `metadata.db`, and the book files are moved into `Author/Title (id)` folders
   inside it. Nothing is copied, reader links keep working, and folders that become empty are

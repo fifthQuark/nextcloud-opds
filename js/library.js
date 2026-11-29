@@ -544,10 +544,11 @@
         const count = el('span', { class: 'ol-select-count', role: 'status' });
         const picked = () => [...grid.querySelectorAll('.ol-pick:checked')].map((i) => Number(i.value));
         const edit = el('button', { type: 'button', class: 'primary', onclick: () => drawBulk(picked()) }, 'Change…');
+        const remove = el('button', { type: 'button', class: 'ol-delete', onclick: () => removeBooks(picked(), remove) }, 'Delete…');
         const update = () => {
             const n = picked().length;
             count.textContent = n ? plural(n, 'book') + ' selected' : 'Click books to select them';
-            edit.disabled = n === 0;
+            edit.disabled = remove.disabled = n === 0;
         };
         const stop = () => {
             grid.classList.remove('ol-selecting');
@@ -567,12 +568,38 @@
                     update();
                 } }, 'Select all shown'),
                 edit,
+                remove,
                 el('button', { type: 'button', onclick: stop }, 'Done'));
             edit.focus();
         } }, 'Select books to change…');
         grid.addEventListener('change', update);
         stop();
         return bar;
+    }
+
+    async function removeBooks(ids, button) {
+        if (!ids.length || !window.confirm('Delete ' + plural(ids.length, 'book') + ' with all ' + (ids.length === 1 ? 'its' : 'their') + ' files?\n\n'
+            + 'Calibre keeps deleted books in the trash of the library for 14 days, from where they can be restored. '
+            + 'Libraries of older Calibre versions have no trash; their books go to the trash bin of Nextcloud.')) {
+            return;
+        }
+        button.disabled = true;
+        button.textContent = 'Deleting…';
+        try {
+            const data = await api('POST', '/api/bulk/delete', { ids });
+            const parts = ['Deleted ' + plural(data.books, 'book') + '.'];
+            if (data.outside || data.unknown) {
+                parts.push(plural(data.outside + data.unknown, 'book') + ' left alone because Calibre does not know them.');
+            }
+            for (const s of data.skipped) {
+                parts.push('Not in ' + s.library + ': ' + s.reason + '.');
+            }
+            notice = parts.join(' ');
+        } catch (problem) {
+            notice = problem.message;
+        }
+        shownList = null;
+        route();
     }
 
     /** One form for several books; what is left empty stays as it is in each book */
@@ -896,17 +923,21 @@
         fact('Identifiers', book.identifiers.join(', '));
         fact('Folder', book.folder);
 
+        const editable = book.calibre && !book.calibre.readOnly;
         const files = el('ul', { class: 'ol-files' }, book.formats.map((f) => el('li', null,
             el('a', { class: 'button primary', href: f.url, download: f.name }, 'Download ' + f.format.toUpperCase()),
             el('span', { class: 'ol-sub' }, size(f.size)),
-            el('a', { class: 'ol-inline', href: OC.generateUrl('/f/' + f.id) }, 'Show in Files'))));
+            el('a', { class: 'ol-inline', href: OC.generateUrl('/f/' + f.id) }, 'Show in Files'),
+            editable && book.formats.length > 1 ? el('button', { type: 'button', class: 'ol-inline ol-delete', onclick: () => removeFormat(book, f) }, 'Delete') : null)));
 
         const actions = [];
         const status = el('p', { class: 'ol-status', role: 'status' }, note || '');
         if (book.calibre && !book.calibre.readOnly) {
             const pick = el('input', { type: 'file', hidden: true, onchange: () => addFormat(book, pick, status) });
             actions.push(el('button', { type: 'button', onclick: () => drawEditor(book) }, 'Edit'),
-                el('button', { type: 'button', onclick: () => pick.click() }, 'Add a file…'), pick, el('span', { class: 'ol-beta' }, 'Beta'));
+                el('button', { type: 'button', onclick: () => pick.click() }, 'Add a file…'), pick,
+                el('button', { type: 'button', class: 'ol-delete', onclick: () => removeBook(book, status) }, 'Delete…'),
+                el('span', { class: 'ol-beta' }, 'Beta'));
         }
         dialog.replaceChildren(closeButton(), el('div', { class: 'ol-book' },
             el('div', { class: 'ol-book-cover' }, cover(book, book.cover, false)),
@@ -919,6 +950,55 @@
                 book.calibre && book.calibre.readOnly ? el('p', { class: 'ol-sub' }, 'Cannot be edited: ' + book.calibre.readOnly + '.') : null,
                 book.description ? el('div', { class: 'ol-description' }, book.description.split('\n').map((t) => el('p', null, t))) : null,
                 facts)));
+    }
+
+    /** Where deleted books end up, for the question before deleting */
+    function trashText(kinds) {
+        return kinds.includes('nextcloud')
+            ? 'It goes to the trash bin of Nextcloud' + (kinds.length > 1 ? ', or to the trash of Calibre where the library has one.' : '.')
+            : 'Calibre keeps it in the trash of the library for 14 days, from where it can be restored.';
+    }
+
+    async function removeBook(book, status) {
+        if (!window.confirm('Delete "' + book.title + '" with all its files?\n\n' + trashText([book.calibre.trash]))) {
+            return;
+        }
+        status.className = 'ol-status';
+        status.textContent = 'Deleting…';
+        try {
+            await api('DELETE', '/api/books/' + book.id);
+            notice = 'Deleted "' + book.title + '".';
+            shownList = null;
+            // Before closing: the dialog reports that it closed only later, and the book is gone
+            history.replaceState(null, '', withoutBook());
+            dialog.close();
+            route();
+        } catch (problem) {
+            status.textContent = problem.message;
+            status.className = 'ol-status ol-error';
+        }
+    }
+
+    async function removeFormat(book, file) {
+        const format = file.format.toUpperCase();
+        if (!window.confirm('Delete the ' + format + ' file of "' + book.title + '"?\n\n' + trashText([book.calibre.trash]).replace(/\bit\b/, 'the file'))) {
+            return;
+        }
+        try {
+            await api('DELETE', '/api/books/' + file.id + '/file');
+            const rest = book.formats.find((f) => f.id !== file.id);
+            notice = 'Deleted the ' + format + ' file of "' + book.title + '".';
+            shownList = null;
+            openId = null;
+            const target = openLink(rest.id);
+            if (location.hash === target) {
+                route();
+            } else {
+                location.hash = target;
+            }
+        } catch (problem) {
+            window.alert(problem.message);
+        }
     }
 
     /** Another format for a book of Calibre, or a new file in place of one */

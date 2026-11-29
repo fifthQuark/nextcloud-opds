@@ -17,6 +17,7 @@ import uuid
 
 from calibre import Calibre
 from epubs import COVERS, epub
+import server as srv
 from server import Server
 
 EDIT = {
@@ -376,6 +377,70 @@ class CalibreTest(unittest.TestCase):
                 pdfs = [f for r in rows if r['title'] == 'Second Book' for f in r['formats'] if f.endswith('.pdf')]
                 with open(pdfs[0], 'rb') as f:
                     self.assertEqual(changed, f.read())
+
+    def test_delete(self):
+        root = self.upload()
+        db = sqlite3.connect(os.path.join(self.library, 'metadata.db'))
+        trash = 'calibre' if db.execute('PRAGMA user_version').fetchone()[0] >= 25 else 'nextcloud'
+        db.close()
+        books = self.server.books()
+        self.assertEqual(trash, books['Third Book']['calibre']['trash'])
+        third = books['Third Book']
+        self.assertEqual(trash, self.server.api('/api/books/%d' % third['id'], method='DELETE')['trash'])
+        self.assertNotIn('Third Book', self.server.books())
+
+        first = self.server.books()['First Book']
+        files = {f['format']: f['id'] for f in first['formats']}
+        self.assertEqual({'epub', 'txt'}, set(files))
+        self.server.api('/api/books/%d/file' % files['txt'], method='DELETE')
+        self.assertIn('only file', self.server.api('/api/books/%d/file' % files['epub'], method='DELETE', expect=400)['error'])
+        self.assertEqual(['epub'], [f['format'] for f in self.server.books()['First Book']['formats']])
+
+        second = self.server.books()['Second Book']
+        answer = self.server.api('/api/bulk/delete', {'ids': [second['id'], 999999]})
+        self.assertEqual((1, 1, [], [trash]), (answer['books'], answer['outside'], answer['skipped'], answer['trash']))
+        self.assertEqual(['First Book'], list(self.server.books()))
+        self.assertIn('not in a Calibre library', self.server.request('/api/books/%d' % second['id'], method='DELETE')[1].decode())
+
+        library = self.download(root)
+        self.check(library)
+        rows = self.calibre.list(library, 'genre')
+        self.assertEqual(['First Book'], list(rows))
+        self.assertEqual(['epub'], [f.rsplit('.', 1)[1] for f in rows['First Book']['formats']])
+        self.assertFalse(os.path.exists(os.path.join(library, 'Ann Author', 'Third Book (3)')))
+        self.assertFalse(os.path.exists(os.path.join(library, 'Ben Writer')), 'the empty author folder is removed')
+        self.assertTrue(os.path.isdir(os.path.join(library, 'Ann Author')), 'First Book is still there')
+        if trash == 'nextcloud':
+            self.assertFalse(os.path.exists(os.path.join(library, '.caltrash')))
+            return
+        self.assertEqual({'Third Book - Ann Author.epub', 'cover.jpg', 'metadata.opf'}, set(os.listdir(os.path.join(library, '.caltrash', 'b', '3'))))
+        self.assertEqual({'txt', 'metadata.json'}, set(os.listdir(os.path.join(library, '.caltrash', 'f', '1'))))
+        # Calibre restores what was deleted here
+        self.calibre.tool('calibre-debug', '-c', 'from calibre.library import db; d = db(%r).new_api; d.move_book_from_trash(3); d.move_book_from_trash(2); '
+                          'd.move_format_from_trash(1, "TXT")' % library)
+        self.check(library)
+        rows = self.calibre.list(library, 'genre')
+        self.assertEqual({'First Book', 'Second Book', 'Third Book'}, set(rows))
+        self.assertEqual(['epub', 'txt'], sorted(f.rsplit('.', 1)[1] for f in rows['First Book']['formats']))
+        self.assertEqual(('Ann Author', ['epub']), (rows['Third Book']['authors'], [f.rsplit('.', 1)[1] for f in rows['Third Book']['formats']]))
+        self.assertTrue(os.path.isfile(rows['Third Book']['cover']))
+
+    def test_delete_without_calibre_trash(self):
+        library = os.path.join(self.temp.name, 'old-' + uuid.uuid4().hex[:8])
+        shutil.copytree(self.library, library)
+        db = sqlite3.connect(os.path.join(library, 'metadata.db'))
+        # As a library of a Calibre before 7.0
+        db.execute('PRAGMA user_version = %d' % min(24, db.execute('PRAGMA user_version').fetchone()[0]))
+        db.commit()
+        db.close()
+        root = self.upload(library)
+        third = self.server.books()['Third Book']
+        self.assertEqual('nextcloud', third['calibre']['trash'])
+        self.assertEqual('nextcloud', self.server.api('/api/books/%d' % third['id'], method='DELETE')['trash'])
+        files = self.server.files(root)
+        self.assertFalse(any(f.startswith('Ann Author/Third Book') or f.startswith('.caltrash') for f in files), files)
+        self.assertIn('Third Book (3)', self.server.sh('ls', srv.WEB + '/data/admin/files_trashbin/files'))
+        self.check(self.download(root))
 
     def test_takes_turns(self):
         root = self.upload()

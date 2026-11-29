@@ -165,6 +165,21 @@ class LibraryScanner {
         }
     }
 
+    /**
+     * Takes files out of the index, such as the files of deleted books.
+     *
+     * @param list<int> $fileIds
+     */
+    public function forget(string $uid, array $fileIds): void {
+        if ($fileIds === []) {
+            return;
+        }
+        $this->repository->deleteByFileIds($uid, $fileIds);
+        foreach ($fileIds as $fileId) {
+            $this->covers->delete($uid, $fileId);
+        }
+    }
+
     /** Run a scan if the configured interval has passed since the last one. */
     public function scanIfStale(string $uid, int $timeBudget = 20): ?ScanResult {
         $interval = $this->config->getScanInterval($uid);

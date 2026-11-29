@@ -34,6 +34,8 @@ class CalibreLibrary {
     public const OPF = 'metadata.opf';
     /** What happens to a file whose book is in the library already, see addFile() */
     public const DUPLICATES = ['format', 'new', 'skip'];
+    /** Calibre's trash: "b/<id>" holds deleted books, "f/<id>" deleted formats */
+    public const TRASH = '.caltrash';
     private const MAX_DB_SIZE = 512 * 1024 * 1024;
     /** A new backup is made when the newest one is older than this (seconds) */
     private const BACKUP_INTERVAL = 3600;
@@ -373,6 +375,142 @@ class CalibreLibrary {
             $file = $db->transaction(fn (): File => $this->putFile($db, $library, $id, $format, $path, $undo));
             return ['books' => [$id], 'replaced' => $replaced, 'file' => $file];
         }, true);
+    }
+
+    /**
+     * Where deleted books go: "calibre" for the trash of the library, from where Calibre can restore
+     * them for 14 days, "nextcloud" for the trash bin of Nextcloud when the library is used by a
+     * Calibre without one.
+     */
+    public function trashKind(Folder $library, CalibreDb $db): string {
+        return $db->hasTrash() || $library->nodeExists(self::TRASH) ? 'calibre' : 'nextcloud';
+    }
+
+    /**
+     * Deletes books as Calibre does.
+     *
+     * @param list<string> $paths book files, relative to the library
+     * @return array{books: list<int>, files: list<int>, unknown: int, trash: string}
+     *     the deleted books, the file ids of their formats, how many files Calibre does not know, see trashKind()
+     */
+    public function removeBooks(string $uid, Folder $library, array $paths): array {
+        $left = [];
+        $later = [];
+        $result = $this->change($uid, $library, function (CalibreDb $db, array &$undo) use ($library, $paths, &$left, &$later): array {
+            $known = $db->filePaths();
+            $ids = [];
+            $unknown = 0;
+            foreach ($paths as $path) {
+                $id = $known[CalibreDb::pathKey($path)] ?? 0;
+                if ($id > 0) {
+                    $ids[$id] ??= $id;
+                } else {
+                    $unknown++;
+                }
+            }
+            $trash = $this->trashKind($library, $db);
+            $files = [];
+            $db->transaction(function () use ($db, $library, $ids, $trash, &$files, &$undo, &$left, &$later): void {
+                $records = array_map(fn (int $id): array => $this->record($db, $id), $ids);
+                $db->remove(array_values($ids));
+                foreach ($records as $id => $record) {
+                    try {
+                        $folder = $this->bookFolder($library, $record);
+                    } catch (CalibreException $e) {
+                        // No folder: nothing to move
+                        continue;
+                    }
+                    foreach ($record['formats'] as $format => $name) {
+                        $file = $this->formatFile($folder, $name, $format);
+                        if ($file !== null) {
+                            $files[] = $file->getId();
+                        }
+                    }
+                    if ($trash === 'nextcloud') {
+                        $later[] = $folder;
+                        $left[] = dirname($record['path']);
+                        continue;
+                    }
+                    // Calibre restores a book from its metadata.opf
+                    $this->writeOpf($library, $record);
+                    $at = self::TRASH . '/b/' . $id;
+                    if ($library->nodeExists($at)) {
+                        // Left from a book that was restored and deleted again
+                        $library->get($at)->delete();
+                    }
+                    // A new folder, whose date tells Calibre when the book was deleted
+                    $target = $this->makeFolders($library, $at, $undo);
+                    foreach ($folder->getDirectoryListing() as $node) {
+                        $from = $node->getPath();
+                        $to = $target->getPath() . '/' . $node->getName();
+                        $node->move($to);
+                        $undo[] = fn () => $this->rootFolder->get($to)->move($from);
+                    }
+                    $left[] = $record['path'];
+                    $left[] = dirname($record['path']);
+                }
+            });
+            return ['books' => array_values($ids), 'files' => $files, 'unknown' => $unknown, 'trash' => $trash];
+        });
+        // Only now that the database is saved: these cannot be undone
+        foreach ($later as $folder) {
+            try {
+                $folder->delete();
+            } catch (\Throwable $e) {
+                $this->logger->warning('OPDS: could not delete the folder of a deleted book, ' . $folder->getPath() . ': ' . $e->getMessage(), ['app' => Application::APP_ID]);
+            }
+        }
+        foreach ($left as $path) {
+            $this->removeIfEmpty($library, $path);
+        }
+        return $result;
+    }
+
+    /**
+     * Deletes one format of a book. The last one stays: a book without files would vanish from the catalog.
+     *
+     * @return array{books: list<int>, files: list<int>, trash: string}
+     */
+    public function removeFormat(string $uid, Folder $library, int $id, string $format): array {
+        $format = strtoupper($format);
+        $later = null;
+        $result = $this->change($uid, $library, function (CalibreDb $db, array &$undo) use ($library, $id, $format, &$later): array {
+            $record = $this->record($db, $id);
+            if (!isset($record['formats'][$format])) {
+                throw new CalibreException('This book has no ' . $format . ' file');
+            }
+            if (count($record['formats']) === 1) {
+                throw new CalibreException('This is the only file of the book. Delete the book instead, or add another file first');
+            }
+            $trash = $this->trashKind($library, $db);
+            $folder = $this->bookFolder($library, $record);
+            $file = $this->formatFile($folder, $record['formats'][$format], $format);
+            $db->transaction(static fn () => $db->removeFormat($id, $format));
+            if ($file !== null && $trash === 'nextcloud') {
+                $later = $file;
+            } elseif ($file !== null) {
+                $target = $this->makeFolders($library, self::TRASH . '/f/' . $id, $undo);
+                $this->writeFile($target, 'metadata.json', json_encode(['title' => $record['title'], 'authors' => $record['authors']], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}', $undo);
+                $name = strtolower(pathinfo($file->getName(), PATHINFO_EXTENSION));
+                if ($target->nodeExists($name)) {
+                    // An older deleted copy of this format
+                    $target->get($name)->delete();
+                }
+                $from = $file->getPath();
+                $to = $target->getPath() . '/' . $name;
+                $file->move($to);
+                $undo[] = fn () => $this->rootFolder->get($to)->move($from);
+            }
+            return ['books' => [$id], 'files' => $file !== null ? [$file->getId()] : [], 'trash' => $trash];
+        }, true);
+        if ($later !== null) {
+            try {
+                $later->delete();
+            } catch (\Throwable $e) {
+                $this->logger->warning('OPDS: could not delete a format file that was removed from the library, ' . $later->getPath() . ': ' . $e->getMessage(), ['app' => Application::APP_ID]);
+            }
+        }
+        return $result;
     }
 
     /** The format of a file for Calibre: "book.kepub.epub" is an EPUB. */

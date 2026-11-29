@@ -73,6 +73,14 @@ class CalibreDb {
     }
 
     /**
+     * Whether the Calibre that last opened the library keeps deleted books in a ".caltrash"
+     * folder of the library: every version since 7.0 (schema 25) does, some 6.x versions too.
+     */
+    public function hasTrash(): bool {
+        return (int)$this->db->value('PRAGMA user_version') >= 25;
+    }
+
+    /**
      * Runs changes as one transaction and checks that the file is sound afterwards.
      *
      * @template T
@@ -723,6 +731,47 @@ class CalibreDb {
             return;
         }
         $this->db->run('UPDATE data SET uncompressed_size = ?, name = ? WHERE book = ? AND format = ?', [$size, $name, $id, $format]);
+        $this->touch($id);
+    }
+
+    /**
+     * Removes books as Calibre does: everything stored about them, and the authors, series, tags
+     * and other names that no book uses any more. Calibre's trigger for this misses tables of newer
+     * versions, and the one for custom columns exists only while Calibre has the library open, so
+     * every table with a "book" column is cleared here.
+     *
+     * @param list<int> $ids
+     */
+    public function remove(array $ids): void {
+        if ($ids === []) {
+            return;
+        }
+        $tables = [];
+        foreach ($this->db->query("SELECT name FROM sqlite_master WHERE type = 'table'") as $row) {
+            $name = (string)$row['name'];
+            if (preg_match('/^\w+$/', $name) === 1 && in_array('book', array_column($this->db->query('PRAGMA table_info("' . $name . '")'), 'name'), true)) {
+                $tables[] = $name;
+            }
+        }
+        foreach ($ids as $id) {
+            foreach ($tables as $table) {
+                $this->db->run("DELETE FROM $table WHERE book = ?", [$id]);
+            }
+            $this->db->run('DELETE FROM books WHERE id = ?', [$id]);
+        }
+        foreach (['authors' => 'author', 'series' => 'series', 'tags' => 'tag', 'publishers' => 'publisher', 'ratings' => 'rating', 'languages' => 'lang_code'] as $table => $column) {
+            $this->dropUnused($table, $column);
+        }
+        foreach ($this->columns() as $column) {
+            if ($column['normalized']) {
+                $table = 'custom_column_' . $column['id'];
+                $this->db->run("DELETE FROM $table WHERE id NOT IN (SELECT value FROM books_{$table}_link)");
+            }
+        }
+    }
+
+    public function removeFormat(int $id, string $format): void {
+        $this->db->run('DELETE FROM data WHERE book = ? AND format = ?', [$id, strtoupper($format)]);
         $this->touch($id);
     }
 

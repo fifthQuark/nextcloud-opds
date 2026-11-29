@@ -380,6 +380,75 @@ class CalibreController extends Controller {
         });
     }
 
+    /** Deletes the book of a file, with all its formats. */
+    #[NoAdminRequired]
+    public function remove(int $id): JSONResponse {
+        return $this->guard(function (string $uid) use ($id): JSONResponse {
+            [$library, , $file] = $this->locate($uid, $id);
+            $result = $this->calibre->removeBooks($uid, $library, [$this->calibre->inLibrary($library, $file)]);
+            $this->forget($uid, $result['files']);
+            return new JSONResponse(['books' => count($result['books']), 'trash' => $result['trash']]);
+        });
+    }
+
+    /** Deletes one file of a book: the format it is. */
+    #[NoAdminRequired]
+    public function removeFormat(int $id): JSONResponse {
+        return $this->guard(function (string $uid) use ($id): JSONResponse {
+            [$library, $bookId, $file] = $this->locate($uid, $id);
+            $result = $this->calibre->removeFormat($uid, $library, $bookId, FilenameExtractor::format($file->getName()));
+            $this->forget($uid, $result['files']);
+            $this->refresh($uid, $library, $result['books']);
+            return new JSONResponse(['trash' => $result['trash']]);
+        });
+    }
+
+    /**
+     * Deletes several books, in all the Calibre libraries they are in.
+     *
+     * @param list<int> $ids file ids from the book browser
+     */
+    #[NoAdminRequired]
+    public function bulkRemove(array $ids = []): JSONResponse {
+        return $this->guard(function (string $uid) use ($ids): JSONResponse {
+            [$groups, $outside] = $this->group($uid, $ids);
+            $books = 0;
+            $unknown = 0;
+            $skipped = [];
+            $trash = [];
+            foreach ($groups as ['library' => $library, 'paths' => $paths]) {
+                try {
+                    $result = $this->calibre->removeBooks($uid, $library, $paths);
+                } catch (CalibreException $e) {
+                    $skipped[] = ['library' => $this->calibre->relative($uid, $library), 'reason' => $e->getMessage()];
+                    continue;
+                }
+                $this->forget($uid, $result['files']);
+                $books += count($result['books']);
+                $unknown += $result['unknown'];
+                $trash[$result['trash']] = true;
+            }
+            if ($groups === []) {
+                throw new CalibreException('None of these books is in a Calibre library. Only books in Calibre libraries can be deleted here');
+            }
+            if (count($skipped) === count($groups)) {
+                throw new CalibreException(end($skipped)['reason']);
+            }
+            return new JSONResponse(['books' => $books, 'unknown' => $unknown, 'outside' => $outside, 'skipped' => $skipped, 'trash' => array_keys($trash)]);
+        });
+    }
+
+    /** @param list<int> $fileIds */
+    private function forget(string $uid, array $fileIds): void {
+        try {
+            $this->scanner->forget($uid, $fileIds);
+        } catch (\Throwable $e) {
+            // Deleted all the same; the next scan finds that the files are gone
+            $this->config->setLastScan($uid, 0);
+            $this->logger->warning('OPDS: could not update the index: ' . $e->getMessage(), ['app' => Application::APP_ID, 'exception' => $e]);
+        }
+    }
+
     /** @return array{0: string, 1: string} local path and name of the uploaded book file */
     private function bookUpload(string $uid): array {
         $upload = $this->request->getUploadedFile('book');

@@ -173,3 +173,6 @@
 @media (max-width: 640px) {
     .ol-add { padding: 20px 16px; }
 }
+/* deleting */
+.ol-delete { color: var(--color-error-text, var(--color-error)); }
+button.ol-inline { margin: 0; padding: 0 4px; min-height: 0; border: 0; background: none; }
