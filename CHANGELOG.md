@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.13.0 – unreleased
+## 1.13.0 – 2026-12-15
 
 * Calibre beta: books can be deleted, one at a time from their page or several at once after
   selecting them, and so can single files of a book. They go to Calibre's trash in the library, from
