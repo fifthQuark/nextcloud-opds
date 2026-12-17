@@ -66,7 +66,7 @@ Aldiko, PocketBook, Foliate, Cantook and Calibre's "Get books" (via an OPDS plug
 | Root navigation | `/apps/opds/` | Entry points for everything below |
 | All books / filtered lists | `/apps/opds/books` | Acquisition feed, paginated |
 | Search | `/apps/opds/search?q=term` | Also advertised through OpenSearch |
-| Group lists | `/apps/opds/group/{author,title,series,subject,publisher,language,year,format,rating}`, `/apps/opds/group/column-{label}` for a custom column of Calibre | Lists with counts; long lists are split into A–Z groups (`?letter=A`), nested lists open with `?parent=Fiction` |
+| Group lists | `/apps/opds/group/{author,title,series,subject,publisher,language,year,format,rating}`, `/apps/opds/group/column-{label}` for a custom column of Calibre, `/apps/opds/group/virtual` and `/apps/opds/group/saved` for its virtual libraries and saved searches | Lists with counts; long lists are split into A–Z groups (`?letter=A`), nested lists open with `?parent=Fiction` |
 | Author | `/apps/opds/author?name=…` | All books, each series and the books outside of any series |
 | Folders | `/apps/opds/folders?path=/Books/SF` | Sub folders plus the books in that folder |
 | Download | `/apps/opds/download/{fileId}/{filename}` | Streams the file with the right MIME type |
@@ -85,6 +85,7 @@ Parameters accepted by `/books` (and `/search`, `/folders` where they make sense
 | `author`, `subject`, `publisher`, `series`, `language`, `format`, `year`, `letter`, `folder`, `q` | Filters; several can be combined |
 | `rating` | 1 to 10, which is twice the number of stars |
 | `column`, `value` | Books with this value in a custom column of Calibre |
+| `virtual`, `saved` | Books in a virtual library or found by a saved search of Calibre, by name |
 
 Example: `/apps/opds/books?subject=Fantasy&sort=date&order=desc` lists fantasy books, newest
 publication first.
@@ -142,6 +143,13 @@ the library folder:
   get a list of their own in the browser and the OPDS catalog; columns built from a template are not
   available. Tags and text columns that Calibre shows as a hierarchy (`Fiction.Fantasy`, see
   *Preferences → Look & feel → Tag browser*) are nested here as well.
+* **Virtual libraries and saved searches:** those defined in Calibre get a list of their own in
+  the browser and the OPDS catalog. *Virtual library* at the top of the browser's side bar limits
+  every list, count and search to one of them, as in Calibre; the choice is remembered in the web
+  browser. The app runs Calibre's searches itself, so which books they find follows your changes
+  at once, and searches by date such as `date:>30daysago` are run again at every scan. Searches
+  that only Calibre can run (templates, marked books, books on a device, `series_sort`) are listed
+  with the reason instead. Composite columns are not searched, also not by a search of all fields.
 * **Downloads:** an EPUB or kepub that is downloaded or opened in a reader is a copy with the
   title, authors, series, tags, publisher, date, languages, rating, description, identifiers and
   cover from Calibre. Only what differs is written, the stored file is never changed, and the same

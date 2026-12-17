@@ -36,6 +36,7 @@ class LibraryScanner {
         private CoverService $covers,
         private CalibreLibrary $calibre,
         private Columns $columns,
+        private Searches $searches,
         private IPreview $preview,
         private ITimeFactory $time,
         private LoggerInterface $logger,
@@ -112,6 +113,14 @@ class LibraryScanner {
                 }
             }
 
+            if ($readers !== [] || $failed !== []) {
+                try {
+                    $result->searchesChanged = $this->searches->update($uid, $readers, $failed !== []);
+                } catch (\Throwable $e) {
+                    $this->logger->warning('OPDS: cannot run the virtual libraries and saved searches of ' . $uid . ': ' . $e->getMessage(), ['app' => Application::APP_ID, 'exception' => $e]);
+                }
+            }
+
             $missing = array_keys(array_diff_key($existing, $seen));
             if ($missing !== []) {
                 $this->repository->deleteByFileIds($uid, $missing);
@@ -139,7 +148,11 @@ class LibraryScanner {
 
     /** @param list<int> $ids */
     public function refreshCalibreBooks(string $uid, Folder $library, array $ids): void {
-        $records = $this->calibre->read($uid, $library, static fn (CalibreDb $db): array => array_map(static fn (int $id): ?array => $db->get($id), $ids));
+        [$records, $all, $found] = $this->calibre->read($uid, $library, static fn (CalibreDb $db): array => [
+            array_map(static fn (int $id): ?array => $db->get($id), $ids),
+            array_keys($db->revisions()),
+            self::searchesOf($db),
+        ]);
         $userFolder = $this->rootFolder->getUserFolder($uid);
         $extensions = $this->config->getExtensions($uid);
         $now = $this->time->getTime();
@@ -162,6 +175,20 @@ class LibraryScanner {
                     $this->index($uid, $userFolder->getRelativePath($file->getPath()) ?? $file->getPath(), $file, '', $now, $library, $record);
                 }
             }
+        }
+        // A change can take books into or out of virtual libraries and saved searches
+        if ($found !== null) {
+            $this->searches->sync($uid, $library, $all, $found);
+        }
+    }
+
+    /** @return array{virtual: array<string,array{query: string, ids: list<int>, error: string}>, saved: array<string,array{query: string, ids: list<int>, error: string}>}|null */
+    private static function searchesOf(CalibreDb $db): ?array {
+        try {
+            return $db->searches();
+        } catch (\Throwable $e) {
+            // The next scan tries again
+            return null;
         }
     }
 

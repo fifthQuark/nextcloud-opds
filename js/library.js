@@ -14,9 +14,12 @@
         author: 'Authors', series: 'Series', subject: 'Genres', publisher: 'Publishers',
         language: 'Languages', year: 'Years', format: 'Formats',
     };
-    const FILTERS = ['author', 'series', 'subject', 'publisher', 'language', 'year', 'format', 'rating', 'column', 'value', 'standalone', 'q'];
+    const FILTERS = ['author', 'series', 'subject', 'publisher', 'language', 'year', 'format', 'rating', 'column', 'value', 'standalone', 'virtual', 'saved', 'q'];
     const COLUMN = 'column-';
+    const SEARCH_KINDS = { virtual: 'Virtual libraries', saved: 'Saved searches' };
+    const SCOPE_KEY = 'opds-library-scope';
     const extraKinds = new Set();
+    let scope = ''; // virtual library that every list is limited to
 
     let requestId = 0; // newest view; answers for older ones are dropped
     let list = null; // { params, page, pages, grid }
@@ -184,6 +187,7 @@
         if (document.activeElement !== $('ol-search')) {
             $('ol-search').value = params.q || '';
         }
+        drawScopeNote(view);
         const isList = !(view in KINDS);
         $('ol-sort').hidden = !isList;
         if (!isList) {
@@ -230,6 +234,12 @@
         if (params.rating) {
             return stars(Number(params.rating));
         }
+        if (params.virtual) {
+            return params.virtual;
+        }
+        if (params.saved) {
+            return params.saved;
+        }
         if (params.column && params.value) {
             return (KINDS[COLUMN + params.column] || params.column) + ': ' + (valueLabels[params.column + ' ' + params.value] || params.value);
         }
@@ -255,7 +265,8 @@
         content.setAttribute('aria-busy', 'true');
         let data;
         try {
-            data = await api('GET', '/api/browse/' + kind);
+            // The list of virtual libraries is the same in each of them
+            data = await api('GET', '/api/browse/' + kind + query({ scope: kind === 'virtual' ? '' : scope }));
         } catch (e) {
             if (mine === requestId) {
                 message(e.message, true);
@@ -293,7 +304,7 @@
             const more = () => {
                 const next = found.slice(shown, shown + 200);
                 shown += next.length;
-                tiles.append(...next.map((entry) => tile(entry, entry.children
+                tiles.append(...next.map((entry) => tile(entry, entry.problem ? null : entry.children
                     ? '#/' + kind + query({ parent: entry.value }) : '#/books' + query(filterFor(kind, entry.value)))));
                 $('ol-more').hidden = shown >= found.length;
             };
@@ -337,11 +348,12 @@
             letter.style.setProperty('--ol-hue', hue(entry.label));
             stack.append(letter);
         }
-        return el('li', null, el('a', { class: 'ol-tile', href },
-            stack,
-            el('span', { class: 'ol-tile-text' },
-                el('span', { class: 'ol-tile-name' }, entry.label),
-                el('span', { class: 'ol-sub' }, plural(entry.count, 'book')))));
+        const text = el('span', { class: 'ol-tile-text' },
+            el('span', { class: 'ol-tile-name' }, entry.label),
+            el('span', { class: 'ol-sub' }, entry.problem ? 'Cannot be shown here. ' + entry.problem + '.' : plural(entry.count, 'book')));
+        const title = entry.query ? 'Search: ' + entry.query : null;
+        return el('li', null, href ? el('a', { class: 'ol-tile', href, title }, stack, text)
+            : el('div', { class: 'ol-tile ol-tile-off', title }, stack, text));
     }
 
     async function showBooks(params, title, mine) {
@@ -444,7 +456,7 @@
     async function showAuthorSeries(params, mine) {
         let data;
         try {
-            data = await api('GET', '/api/author' + query({ name: params.author }));
+            data = await api('GET', '/api/author' + query({ name: params.author, scope }));
         } catch (e) {
             return;
         }
@@ -473,7 +485,7 @@
         current.busy = true;
         content.setAttribute('aria-busy', 'true');
         try {
-            const data = await api('GET', '/api/books' + query({ ...current.params, page: current.page + 1 }));
+            const data = await api('GET', '/api/books' + query({ ...current.params, scope, page: current.page + 1 }));
             if (mine !== requestId) {
                 return;
             }
@@ -502,7 +514,9 @@
     function emptyText(params) {
         const filtered = FILTERS.some((k) => params[k]);
         if (params.q) {
-            message('No book matches “' + params.q + '”.');
+            message('No book matches “' + params.q + '”' + (scope ? ' in the virtual library “' + scope + '”.' : '.'));
+        } else if (scope && !params.virtual) {
+            message('None of these books is in the virtual library “' + scope + '”.');
         } else if (filtered) {
             message('There are no books here any more.');
         } else {
@@ -1497,7 +1511,12 @@
         for (const item of root.querySelectorAll('.ol-nav li.ol-extra')) {
             item.remove();
         }
-        const extra = [...(lists.rated ? [{ kind: 'rating', name: 'Ratings' }] : []), ...lists.columns];
+        const searches = lists.searches || {};
+        const extra = [
+            ...Object.entries(SEARCH_KINDS).filter(([kind]) => Object.keys(searches[kind] || {}).length).map(([kind, name]) => ({ kind, name })),
+            ...(lists.rated ? [{ kind: 'rating', name: 'Ratings' }] : []), ...lists.columns,
+        ];
+        drawScopes(searches.virtual || {});
         const current = parse();
         for (const { kind, name } of extra) {
             KINDS[kind] = name;
@@ -1507,6 +1526,51 @@
                 el('a', { href: '#/' + kind, 'data-view': kind, 'aria-current': active ? 'page' : null }, name)));
         }
     }
+    /** The choice of a virtual library at the top of the side bar */
+    function drawScopes(virtual) {
+        const names = Object.keys(virtual).filter((name) => !virtual[name]);
+        if (scope && !names.includes(scope)) {
+            scope = '';
+        }
+        const select = $('ol-scope');
+        select.replaceChildren(el('option', { value: '' }, 'All books'), ...names.map((name) => el('option', { value: name }, name)));
+        select.value = scope;
+        $('ol-scope-box').hidden = names.length === 0;
+    }
+
+    function setScope(name) {
+        scope = name;
+        try {
+            if (name) {
+                localStorage.setItem(SCOPE_KEY, name);
+            } else {
+                localStorage.removeItem(SCOPE_KEY);
+            }
+        } catch (e) {
+            // private mode
+        }
+        $('ol-scope').value = name;
+        shownList = null;
+        route();
+    }
+
+    function drawScopeNote(view) {
+        const note = $('ol-scope-note');
+        const limited = scope && view !== 'virtual';
+        note.hidden = !limited;
+        if (limited) {
+            const all = el('button', { type: 'button', class: 'ol-inline' }, 'Show all books');
+            all.addEventListener('click', () => setScope(''));
+            note.replaceChildren('Only books in the virtual library “' + scope + '”. ', all);
+        }
+    }
+
+    try {
+        scope = localStorage.getItem(SCOPE_KEY) || '';
+    } catch (e) {
+        scope = '';
+    }
+    $('ol-scope').addEventListener('change', (e) => setScope(e.target.value));
     drawLists(state);
     $('ol-settings').href = state.settingsUrl;
     $('ol-sort-by').addEventListener('change', (e) => {

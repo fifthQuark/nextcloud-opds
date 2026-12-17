@@ -258,6 +258,135 @@ class CalibreDb {
         return in_array('tags', $this->hierarchies(), true);
     }
 
+    /** A preference of the library, as Calibre stores it (JSON); null when it is not set */
+    public function pref(string $key): mixed {
+        $json = $this->optional('SELECT val FROM preferences WHERE key = ?', [$key])[0]['val'] ?? null;
+        return is_string($json) ? json_decode($json, true) : null;
+    }
+
+    /**
+     * The virtual libraries and saved searches of the library, each with the ids of the books it finds,
+     * or why it cannot be shown.
+     *
+     * @return array{virtual: array<string,array{query: string, ids: list<int>, error: string}>, saved: array<string,array{query: string, ids: list<int>, error: string}>}
+     */
+    public function searches(?\DateTimeImmutable $now = null): array {
+        $virtual = $this->pref('virtual_libraries');
+        $saved = $this->pref('saved_searches');
+        $virtual = is_array($virtual) ? array_filter($virtual, 'is_string') : [];
+        $saved = is_array($saved) ? array_filter($saved, 'is_string') : [];
+        $out = ['virtual' => [], 'saved' => []];
+        if ($virtual === [] && $saved === []) {
+            return $out;
+        }
+        $matcher = $this->matcher($virtual, $saved, $now);
+        foreach (['virtual' => $virtual, 'saved' => $saved] as $kind => $list) {
+            foreach ($list as $name => $query) {
+                $entry = ['query' => $query, 'ids' => [], 'error' => ''];
+                try {
+                    $entry['ids'] = $kind === 'virtual' ? $matcher->virtualLibrary((string)$name) : $matcher->search($query);
+                } catch (Search\SearchException $e) {
+                    $entry['error'] = $e->getMessage();
+                }
+                $out[$kind][(string)$name] = $entry;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Everything a search can look at, read with a few queries for the whole library.
+     *
+     * @param array<string,string> $virtual
+     * @param array<string,string> $saved
+     */
+    public function matcher(array $virtual = [], array $saved = [], ?\DateTimeImmutable $now = null): Search\Matcher {
+        $books = [];
+        foreach ($this->db->query('SELECT id, title, sort, author_sort, timestamp, pubdate, last_modified, series_index, uuid, has_cover FROM books') as $row) {
+            $books[(int)$row['id']] = [
+                'id' => (int)$row['id'], 'title' => (string)$row['title'], 'sort' => $row['sort'] === null ? null : (string)$row['sort'],
+                'author_sort' => $row['author_sort'] === null ? null : (string)$row['author_sort'], 'timestamp' => $row['timestamp'],
+                'pubdate' => $row['pubdate'], 'last_modified' => $row['last_modified'], 'series_index' => (float)$row['series_index'],
+                'uuid' => $row['uuid'], 'cover' => (bool)$row['has_cover'], 'comments' => null, 'size' => null, 'pages' => null,
+                'authors' => [], 'tags' => [], 'formats' => [], 'languages' => [], 'identifiers' => [],
+                'series' => null, 'publisher' => null, 'rating' => null, 'custom' => [], 'custom_index' => [],
+            ];
+        }
+        $each = function (string $sql, callable $fn) use (&$books): void {
+            foreach ($this->optional($sql) as $row) {
+                $id = (int)$row['book'];
+                if (isset($books[$id])) {
+                    $fn($books[$id], $row);
+                }
+            }
+        };
+        $each('SELECT l.book, a.name FROM books_authors_link l JOIN authors a ON a.id = l.author ORDER BY l.id', static function (array &$b, array $r): void {
+            $b['authors'][] = str_replace('|', ',', (string)$r['name']);
+        });
+        $each('SELECT l.book, t.name FROM books_tags_link l JOIN tags t ON t.id = l.tag', static function (array &$b, array $r): void {
+            $b['tags'][] = (string)$r['name'];
+        });
+        $each('SELECT l.book, s.name FROM books_series_link l JOIN series s ON s.id = l.series', static function (array &$b, array $r): void {
+            $b['series'] = (string)$r['name'];
+        });
+        $each('SELECT l.book, p.name FROM books_publishers_link l JOIN publishers p ON p.id = l.publisher', static function (array &$b, array $r): void {
+            $b['publisher'] = (string)$r['name'];
+        });
+        $each('SELECT l.book, r.rating FROM books_ratings_link l JOIN ratings r ON r.id = l.rating', static function (array &$b, array $r): void {
+            $b['rating'] = $r['rating'] === null ? null : (int)$r['rating'];
+        });
+        $each('SELECT l.book, g.lang_code FROM books_languages_link l JOIN languages g ON g.id = l.lang_code ORDER BY l.item_order', static function (array &$b, array $r): void {
+            $b['languages'][] = (string)$r['lang_code'];
+        });
+        $each('SELECT book, format, uncompressed_size FROM data', static function (array &$b, array $r): void {
+            $b['formats'][] = strtoupper((string)$r['format']);
+            $b['size'] = max($b['size'] ?? 0, (int)$r['uncompressed_size']);
+        });
+        $each('SELECT book, type, val FROM identifiers', static function (array &$b, array $r): void {
+            $b['identifiers'][(string)$r['type']] = (string)$r['val'];
+        });
+        $each('SELECT book, text FROM comments', static function (array &$b, array $r): void {
+            $b['comments'] = $r['text'] === null ? null : (string)$r['text'];
+        });
+        $each('SELECT book, pages FROM books_pages_link', static function (array &$b, array $r): void {
+            $b['pages'] = $r['pages'] === null ? null : (int)$r['pages'];
+        });
+        $columns = [];
+        foreach ($this->columns() as $c) {
+            $label = mb_strtolower($c['label']);
+            $columns[$label] = ['type' => $c['type'], 'multiple' => $c['multiple'], 'normalized' => $c['normalized'],
+                'half' => $c['type'] === 'rating' && (bool)($c['display']['allow_half_stars'] ?? false)];
+            $table = 'custom_column_' . $c['id'];
+            $extra = $c['type'] === 'series' ? ', l.extra AS x' : '';
+            $sql = $c['normalized']
+                ? "SELECT l.book, v.value AS v$extra FROM books_{$table}_link l JOIN $table v ON v.id = l.value ORDER BY l.id"
+                : "SELECT book, value AS v FROM $table";
+            $type = $c['type'];
+            $each($sql, static function (array &$b, array $r) use ($label, $type): void {
+                if ($r['v'] === null || $r['v'] === '') {
+                    return;
+                }
+                $b['custom'][$label][] = match ($type) {
+                    'bool' => (int)$r['v'] === 1,
+                    'int', 'rating' => (int)$r['v'],
+                    'float' => (float)$r['v'],
+                    default => (string)$r['v'],
+                };
+                if (array_key_exists('x', $r)) {
+                    $b['custom_index'][$label] = $r['x'] === null ? 1.0 : (float)$r['x'];
+                }
+            });
+        }
+        $prefs = [
+            'virtual_libraries' => $virtual,
+            'saved_searches' => $saved,
+            'grouped_search_terms' => $this->pref('grouped_search_terms') ?? [],
+            'user_categories' => $this->pref('user_categories') ?? [],
+            'bools_are_tristate' => $this->pref('bools_are_tristate') ?? true,
+        ];
+        return new Search\Matcher($books, $columns, $prefs, $this->timezone, $now);
+    }
+
     /** @return list<string> categories in which "A.B" means B below A: "tags", "#label" */
     private function hierarchies(): array {
         $json = $this->optional("SELECT val FROM preferences WHERE key = 'categories_using_hierarchy'")[0]['val'] ?? '';

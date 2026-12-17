@@ -17,6 +17,9 @@ class BookRepository {
     public const TABLE = 'opds_books';
     public const TERMS = 'opds_terms';
 
+    /** Terms that tell which virtual libraries and saved searches of Calibre find a book; kept by syncSearches() */
+    public const SEARCH_KINDS = ['virtual', 'saved'];
+
     public const AUTHOR_SEPARATOR = ' & ';
     public const SUBJECT_SEPARATOR = '; ';
 
@@ -147,7 +150,7 @@ class BookRepository {
      * @return list<array{value: string, sort: string, count: int, covers: list<Book>}>
      */
     public function browse(string $uid, string $kind, ?BookFilter $filter = null): array {
-        $isTerm = in_array($kind, ['author', 'subject'], true) || str_starts_with($kind, '#');
+        $isTerm = in_array($kind, ['author', 'subject', ...self::SEARCH_KINDS], true) || str_starts_with($kind, '#');
         if (!$isTerm && !in_array($kind, ['publisher', 'series', 'language', 'format', 'pubyear', 'rating'], true)) {
             throw new \InvalidArgumentException('Unsupported kind ' . $kind);
         }
@@ -537,6 +540,73 @@ class BookRepository {
         }
     }
 
+    /**
+     * Brings up to date which virtual libraries and saved searches find the books of one Calibre library.
+     *
+     * @param list<string> $works all books of the library
+     * @param array<string,list<array{0: string, 1: string}>> $wanted book => kind and name of each search that finds it
+     * @return bool whether anything changed
+     */
+    public function syncSearches(string $uid, array $works, array $wanted): bool {
+        $changed = false;
+        foreach (array_chunk($works, 500) as $chunk) {
+            $qb = $this->db->getQueryBuilder();
+            $qb->select('id', 'work')->from(self::TABLE)
+                ->where($qb->expr()->eq('user_id', $qb->createNamedParameter($uid)))
+                ->andWhere($qb->expr()->in('work', $qb->createNamedParameter($chunk, IQueryBuilder::PARAM_STR_ARRAY)));
+            $result = $qb->executeQuery();
+            $rows = [];
+            foreach ($result->fetchAll() as $row) {
+                $rows[(int)$row['id']] = (string)$row['work'];
+            }
+            $result->closeCursor();
+            if ($rows === []) {
+                continue;
+            }
+            $have = [];
+            $qb = $this->db->getQueryBuilder();
+            $qb->select('id', 'book_id', 'kind', 'value')->from(self::TERMS)
+                ->where($qb->expr()->in('book_id', $qb->createNamedParameter(array_keys($rows), IQueryBuilder::PARAM_INT_ARRAY)))
+                ->andWhere($qb->expr()->in('kind', $qb->createNamedParameter(self::SEARCH_KINDS, IQueryBuilder::PARAM_STR_ARRAY)));
+            $result = $qb->executeQuery();
+            foreach ($result->fetchAll() as $row) {
+                $have[(int)$row['book_id'] . "\0" . $row['kind'] . "\0" . $row['value']] = (int)$row['id'];
+            }
+            $result->closeCursor();
+            $keep = [];
+            foreach ($rows as $bookId => $work) {
+                foreach ($wanted[$work] ?? [] as [$kind, $name]) {
+                    $value = self::truncate(trim($name), 255);
+                    $key = $bookId . "\0" . $kind . "\0" . $value;
+                    if ($value === '' || isset($keep[$key])) {
+                        continue;
+                    }
+                    $keep[$key] = true;
+                    if (isset($have[$key])) {
+                        continue;
+                    }
+                    $qb = $this->db->getQueryBuilder();
+                    $qb->insert(self::TERMS)
+                        ->setValue('book_id', $qb->createNamedParameter($bookId, IQueryBuilder::PARAM_INT))
+                        ->setValue('user_id', $qb->createNamedParameter($uid))
+                        ->setValue('kind', $qb->createNamedParameter($kind))
+                        ->setValue('value', $qb->createNamedParameter($value))
+                        ->setValue('value_sort', $qb->createNamedParameter(self::truncate(Sorting::sortKey($value), 255)));
+                    $qb->executeStatement();
+                    $changed = true;
+                }
+            }
+            $stale = array_values(array_diff_key($have, $keep));
+            foreach (array_chunk($stale, 500) as $ids) {
+                $qb = $this->db->getQueryBuilder();
+                $qb->delete(self::TERMS)->where($qb->expr()->in('id', $qb->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
+                $qb->executeStatement();
+                $changed = true;
+            }
+        }
+        return $changed;
+    }
+
     public function deleteAll(string $uid): void {
         $qb = $this->db->getQueryBuilder();
         $qb->delete(self::TERMS)->where($qb->expr()->eq('user_id', $qb->createNamedParameter($uid)));
@@ -551,7 +621,8 @@ class BookRepository {
     private function replaceTerms(Book $book): void {
         $qb = $this->db->getQueryBuilder();
         $qb->delete(self::TERMS)
-            ->where($qb->expr()->eq('book_id', $qb->createNamedParameter($book->id, IQueryBuilder::PARAM_INT)));
+            ->where($qb->expr()->eq('book_id', $qb->createNamedParameter($book->id, IQueryBuilder::PARAM_INT)))
+            ->andWhere($qb->expr()->notIn('kind', $qb->createNamedParameter(self::SEARCH_KINDS, IQueryBuilder::PARAM_STR_ARRAY)));
         $qb->executeStatement();
 
         $seen = [];
@@ -580,12 +651,12 @@ class BookRepository {
     private function applyFilter(IQueryBuilder $qb, string $uid, BookFilter $f): void {
         $qb->where($qb->expr()->eq('b.user_id', $qb->createNamedParameter($uid)));
 
-        $termJoins = ['author' => $f->author, 'subject' => $f->subject];
+        $termJoins = [['author', $f->author], ['subject', $f->subject], ['virtual', $f->virtual], ['saved', $f->saved], ['virtual', $f->scope]];
         if ($f->column !== null && $f->column !== '') {
-            $termJoins['#' . $f->column] = $f->value;
+            $termJoins[] = ['#' . $f->column, $f->value];
         }
         $i = 0;
-        foreach ($termJoins as $kind => $value) {
+        foreach ($termJoins as [$kind, $value]) {
             if ($value === null || $value === '') {
                 continue;
             }

@@ -15,6 +15,7 @@ use OCA\Opds\Db\BookRepository;
 use OCA\Opds\Service\Columns;
 use OCA\Opds\Service\Config;
 use OCA\Opds\Service\LibraryScanner;
+use OCA\Opds\Service\Searches;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -35,7 +36,7 @@ use Psr\Log\LoggerInterface;
  */
 class LibraryController extends Controller {
     private const PAGE_SIZE = 60;
-    private const KINDS = ['author', 'series', 'subject', 'publisher', 'language', 'year', 'format', 'rating'];
+    private const KINDS = ['author', 'series', 'subject', 'publisher', 'language', 'year', 'format', 'rating', 'virtual', 'saved'];
     /** Kinds of lists for custom columns start with this */
     private const COLUMN = 'column-';
 
@@ -48,6 +49,7 @@ class LibraryController extends Controller {
         private Config $config,
         private BookRepository $repository,
         private Columns $columns,
+        private Searches $searches,
         private LibraryScanner $scanner,
         private CalibreLibrary $calibre,
         private LoggerInterface $logger,
@@ -81,9 +83,12 @@ class LibraryController extends Controller {
         string $author = '', string $subject = '', string $publisher = '', string $series = '',
         string $language = '', string $format = '', int $year = 0, string $q = '', bool $standalone = false,
         int $rating = 0, string $column = '', string $value = '',
+        string $virtual = '', string $saved = '', string $scope = '',
     ): JSONResponse {
         $uid = $this->uid();
-        $filter = new BookFilter();
+        $filter = $this->scoped($scope);
+        $filter->virtual = $virtual !== '' ? $virtual : null;
+        $filter->saved = $saved !== '' ? $saved : null;
         $filter->author = $author !== '' ? $author : null;
         $filter->subject = $subject !== '' ? $subject : null;
         $filter->publisher = $publisher !== '' ? $publisher : null;
@@ -117,7 +122,7 @@ class LibraryController extends Controller {
     }
 
     #[NoAdminRequired]
-    public function browse(string $kind): JSONResponse {
+    public function browse(string $kind, string $scope = ''): JSONResponse {
         $uid = $this->uid();
         $column = str_starts_with($kind, self::COLUMN) ? $this->columns->find($uid, substr($kind, strlen(self::COLUMN))) : null;
         if ($column === null && !in_array($kind, self::KINDS, true)) {
@@ -127,18 +132,40 @@ class LibraryController extends Controller {
             $column !== null => '#' . $column['key'],
             $kind === 'year' => 'pubyear',
             default => $kind,
-        });
+        }, $this->scoped($scope));
+        $entries = array_map(fn (array $row): array => $this->entry($row, $column['type'] ?? $kind), $rows);
+        if (isset(Searches::KINDS[$kind])) {
+            // Also those that find nothing, or cannot be run here
+            $names = $this->searches->names($uid, $kind);
+            $entries = array_values(array_filter($entries, static fn (array $e): bool => isset($names[$e['value']])));
+            $shown = array_flip(array_column($entries, 'value'));
+            foreach ($names as $name => $error) {
+                // A name such as "1984" is a number as an array key
+                $name = (string)$name;
+                if (!isset($shown[$name])) {
+                    $entries[] = ['value' => $name, 'label' => $name, 'sort' => mb_strtolower($name), 'count' => 0, 'covers' => []];
+                }
+            }
+            foreach ($entries as &$entry) {
+                $entry['value'] = (string)$entry['value'];
+                $entry['label'] = (string)$entry['label'];
+                $entry['problem'] = $names[$entry['value']] ?? '';
+                $entry['query'] = $this->searches->query($uid, $kind, $entry['value']) ?? '';
+            }
+            unset($entry);
+            usort($entries, static fn (array $a, array $b): int => strnatcasecmp($a['value'], $b['value']));
+        }
         return new JSONResponse([
-            'entries' => array_map(fn (array $row): array => $this->entry($row, $column['type'] ?? $kind), $rows),
+            'entries' => $entries,
             'nested' => $column !== null ? $column['hierarchy'] : $kind === 'subject' && $this->columns->nestedSubjects($uid),
         ]);
     }
 
     /** Series of one author and the number of books outside of any series. */
     #[NoAdminRequired]
-    public function author(string $name = ''): JSONResponse {
+    public function author(string $name = '', string $scope = ''): JSONResponse {
         $uid = $this->uid();
-        $filter = new BookFilter();
+        $filter = $this->scoped($scope);
         $filter->author = $name;
         if ($name === '') {
             return new JSONResponse(['error' => 'Unknown author'], Http::STATUS_NOT_FOUND);
@@ -196,7 +223,7 @@ class LibraryController extends Controller {
             return new JSONResponse(['changed' => false, 'complete' => true, 'error' => '']);
         }
         return new JSONResponse([
-            'changed' => $result->added + $result->updated + $result->removed > 0,
+            'changed' => $result->added + $result->updated + $result->removed > 0 || $result->searchesChanged,
             'complete' => $result->complete,
             'error' => $result->error,
             'summary' => $result->summary(),
@@ -271,10 +298,18 @@ class LibraryController extends Controller {
      */
     private function lists(string $uid): array {
         return [
+            'searches' => array_map(fn (string $kind): array => $this->searches->names($uid, $kind), array_combine(array_keys(Searches::KINDS), array_keys(Searches::KINDS))),
             'sorts' => $this->columns->sorts($uid),
             'rated' => $this->repository->hasRatings($uid),
             'columns' => array_map(static fn (array $c): array => ['kind' => self::COLUMN . $c['key'], 'key' => $c['key'], 'name' => $c['name'], 'type' => $c['type']], $this->columns->browsable($uid)),
         ];
+    }
+
+    /** A filter limited to the virtual library chosen in the book browser */
+    private function scoped(string $scope): BookFilter {
+        $filter = new BookFilter();
+        $filter->scope = $scope !== '' ? $scope : null;
+        return $filter;
     }
 
     private function languageName(string $code): string {

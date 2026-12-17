@@ -23,6 +23,12 @@ class BookFilter {
     public ?string $folder = null;
     /** Calibre rating, 1 to 10 */
     public ?int $rating = null;
+    /** Name of a virtual library of a Calibre library */
+    public ?string $virtual = null;
+    /** Name of a saved search of a Calibre library */
+    public ?string $saved = null;
+    /** Virtual library that everything is limited to, as chosen in the book browser */
+    public ?string $scope = null;
     /** Key of a custom column, together with $value */
     public ?string $column = null;
     public ?string $value = null;

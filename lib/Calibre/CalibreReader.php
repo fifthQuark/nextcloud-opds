@@ -72,6 +72,16 @@ class CalibreReader {
         return $this->revisions[$id] ?? '';
     }
 
+    /** @return list<int> ids of all books */
+    public function ids(): array {
+        return array_keys($this->revisions);
+    }
+
+    /** @return array{virtual: array<string,array{query: string, ids: list<int>, error: string}>, saved: array<string,array{query: string, ids: list<int>, error: string}>} */
+    public function searches(): array {
+        return $this->db->searches();
+    }
+
     /** @return array<string,mixed>|null */
     public function record(int $id): ?array {
         return $this->db->get($id);

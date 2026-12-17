@@ -17,6 +17,7 @@ import uuid
 
 from calibre import Calibre
 from epubs import COVERS, epub
+import search_library
 import server as srv
 from server import Server
 
@@ -597,6 +598,95 @@ class CalibreTest(unittest.TestCase):
         before = self.server.md5(root + '/metadata.db')
         self.edit(book, EDIT, 400)
         self.assertEqual(before, self.server.md5(root + '/metadata.db'))
+
+    def test_virtual_libraries_and_saved_searches(self):
+        work = self.dir('searches-' + uuid.uuid4().hex[:8])
+        library = os.path.join(work, 'library')
+        ids = search_library.build(self.calibre, library, self.dir(os.path.join(os.path.basename(work), 'files')))
+        title = {book_id: search_library.BOOKS[i][0] for i, book_id in enumerate(ids)}
+        # Each query becomes a saved search, so that the app runs it
+        queries = {'q%03d' % i: q for i, q in enumerate(search_library.QUERIES + search_library.UNSUPPORTED)}
+        saved = dict(search_library.SAVED, **queries)
+        self.calibre.tool('calibre-debug', '-c', 'from calibre.library import db; import json; db(%r).new_api.set_pref("saved_searches", json.loads(%r))'
+                          % (library, json.dumps(saved)))
+        answers = search_library.calibre_answers(self.calibre, library, list(queries.values()) + list(search_library.SAVED.values()), list(search_library.VIRTUAL),
+                                                 os.path.join(work, 'answers.json'))
+        root = '/' + uuid.uuid4().hex[:8]
+        self.server.put(library, root)
+        self.server.settings(root=root, extensions='epub,pdf,azw3,mobi')
+        self.server.api('/settings/calibre', {'enabled': True})
+        self.assertEqual(0, self.server.scan()['errors'])
+        # Books without files are not in the catalog
+        listed = {book_id for book_id, fields in zip(ids, search_library.BOOKS) if fields[4]}
+
+        def found(**params):
+            data = self.server.api('/api/books?' + urllib.parse.urlencode(params))
+            return sorted(card['title'] for card in data['books'])
+
+        def expected(book_ids):
+            return sorted(title[i] for i in book_ids if i in listed)
+
+        saved_entries = {e['value']: e for e in self.server.api('/api/browse/saved')['entries']}
+        differ = []
+        for name, query in queries.items():
+            want = answers['queries'][query]
+            entry = saved_entries[name]
+            if query in search_library.UNSUPPORTED:
+                if not entry['problem']:
+                    differ.append('%s: should be refused, found %s' % (query, found(saved=name)))
+            elif want is None:
+                if not entry['problem']:
+                    differ.append('%s: Calibre refuses it, the app found %s' % (query, found(saved=name)))
+            elif entry['problem']:
+                differ.append('%s: refused (%s), Calibre found %s' % (query, entry['problem'], expected(want)))
+            elif found(saved=name) != expected(want):
+                differ.append('%s: Calibre %s, app %s' % (query, expected(want), found(saved=name)))
+        self.assertEqual([], differ)
+        self.assertIn('refers to itself', saved_entries['loop']['problem'])
+
+        virtual = {e['value']: e for e in self.server.api('/api/browse/virtual')['entries']}
+        self.assertEqual(set(search_library.VIRTUAL), set(virtual))
+        for name in search_library.VIRTUAL:
+            want = answers['virtual'][name]
+            if want is None or name == 'Broken':
+                self.assertTrue(virtual[name]['problem'], name)
+            else:
+                self.assertEqual(('', expected(want)), (virtual[name]['problem'], found(virtual=name)), name)
+        self.assertIn('template', virtual['Broken']['problem'])
+
+        # Everything limited to a virtual library
+        tolkien = expected(answers['virtual']['Tolkien'])
+        self.assertEqual(tolkien, found(scope='Tolkien'))
+        self.assertEqual(['The Hobbit'], found(scope='Tolkien', q='hobbit'))
+        self.assertEqual([], found(scope='Tolkien', subject='Science Fiction'))
+        subjects = {e['value']: e['count'] for e in self.server.api('/api/browse/subject?scope=Tolkien')['entries']}
+        self.assertEqual({'Fantasy': 2, 'Classic': 1}, subjects)
+        self.assertEqual(sorted(search_library.VIRTUAL), sorted(self.server.api('/api/refresh', {'force': True}, 'POST')['searches']['virtual']))
+
+        # OPDS
+        self.assertIn('Virtual libraries', self.server.feed('/'))
+        self.assertIn('Tolkien', self.server.feed('/group/virtual'))
+        self.assertNotIn('Broken', self.server.feed('/group/virtual'))
+        self.assertEqual(tolkien, sorted(self.server.feed('/books?virtual=Tolkien')))
+
+        # A change here takes a book into a saved search at once
+        fav = expected(answers['queries'][search_library.SAVED['fav']])
+        self.assertEqual(fav, found(saved='fav'))
+        dune = self.server.books()['Dune']
+        self.edit(dune, {'tags': ['Fantasy']})
+        self.assertEqual(sorted(fav + ['Dune']), found(saved='fav'))
+
+        # And a change of the searches in Calibre after the next scan
+        copy = self.download(root)
+        self.calibre.tool('calibre-debug', '-c', 'from calibre.library import db; d = db(%r).new_api; v = d.pref("virtual_libraries"); '
+                          'v["Herbert"] = "authors:herbert"; del v["Tolkien"]; d.set_pref("virtual_libraries", v)' % copy)
+        self.server.put(copy + '/metadata.db', root + '/metadata.db')
+        self.server.scan()
+        virtual = {e['value'] for e in self.server.api('/api/browse/virtual')['entries']}
+        self.assertIn('Herbert', virtual)
+        self.assertNotIn('Tolkien', virtual)
+        self.assertEqual(['Children of Dune', 'Dune'], found(virtual='Herbert'))
+        self.assertEqual([], found(virtual='Tolkien'))
 
     def test_outdated_page(self):
         self.upload()

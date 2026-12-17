@@ -58,6 +58,12 @@
 .ol-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 16px; }
 .ol-tile { display: flex; align-items: center; gap: 14px; padding: 8px; border-radius: var(--border-radius-large, 8px); }
 .ol-tile:hover { background: var(--color-background-hover); }
+.ol-tile-off { cursor: default; }
+.ol-tile-off:hover { background: none; }
+.ol-tile-off .ol-sub { white-space: normal; }
+.ol-scope { display: flex; flex-direction: column; gap: 4px; margin: 0 4px 12px; }
+.ol-scope label { font-weight: 600; }
+.ol-scope select { width: 100%; margin: 0; }
 .ol-stack { position: relative; flex: 0 0 72px; height: 66px; }
 .ol-stack img { position: absolute; top: 0; inset-inline-start: 0; width: 44px; height: 66px; object-fit: cover; border-radius: 3px; background: var(--color-background-dark); box-shadow: 0 0 0 1px var(--color-main-background); z-index: 3; }
 .ol-stack img:nth-child(2) { inset-inline-start: 14px; z-index: 2; }
@@ -114,6 +120,8 @@
     #opds-library { flex-direction: column; }
     .ol-nav { flex: 0 0 auto; flex-direction: row; align-items: center; padding: 8px; gap: 8px; overflow-x: auto; border-inline-end: 0; border-bottom: 1px solid var(--color-border); }
     #opds-library .ol-nav ul { display: flex; gap: 4px; }
+    .ol-scope { flex: 0 0 auto; flex-direction: row; align-items: center; gap: 6px; margin: 0; }
+    .ol-scope select { width: auto; }
     .ol-nav li a { white-space: nowrap; }
     .ol-nav-foot { flex-direction: row; margin: 0; padding: 0; }
     .ol-nav-foot button, .ol-nav-foot a { width: auto; white-space: nowrap; }

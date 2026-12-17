@@ -17,6 +17,10 @@ $views = [
 ?>
 <div id="opds-library">
     <nav class="ol-nav" aria-label="Library">
+        <div class="ol-scope" id="ol-scope-box" hidden>
+            <label for="ol-scope">Virtual library</label>
+            <select id="ol-scope"></select>
+        </div>
         <ul>
             <?php foreach ($views as [$id, $label]): ?>
                 <li><a href="#/<?php p($id); ?>" data-view="<?php p($id); ?>"><?php p($label); ?></a></li>
@@ -44,6 +48,7 @@ $views = [
                 <h2 id="ol-title"></h2>
                 <span id="ol-count" aria-live="polite"></span>
             </div>
+            <p id="ol-scope-note" class="ol-crumb" hidden></p>
             <p id="ol-message" class="ol-message" role="status" hidden></p>
             <div id="ol-content"></div>
             <div id="ol-more" class="ol-more" hidden><button type="button">Show more</button></div>

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.14.0 – unreleased
+
+* Calibre beta: the virtual libraries and saved searches of a Calibre library get a list of their
+  own in the book browser and the OPDS catalog. *Virtual library* at the top of the browser's side
+  bar limits all lists, counts and searches to one of them. The app runs Calibre's search language
+  itself (fields, `=`, `~` and `^` matches, dates such as `date:>30daysago`, numbers, yes/no columns,
+  identifiers, `tags:#>2`, grouped search terms, user categories, `vl:` and `search:`), and the tests
+  compare it with Calibre's own search for every supported version.
+
 ## 1.13.1 – 2026-12-17
 
 * Calibre beta: libraries of Calibre 9.16 and newer can be changed again. These versions store

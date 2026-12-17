@@ -16,6 +16,7 @@ use OCA\Opds\Service\Config;
 use OCA\Opds\Service\CoverService;
 use OCA\Opds\Service\FeedBuilder;
 use OCA\Opds\Service\LibraryScanner;
+use OCA\Opds\Service\Searches;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
@@ -50,6 +51,11 @@ class OpdsController extends Controller {
         'format' => ['title' => 'Formats', 'one' => 'format', 'many' => 'formats'],
         'rating' => ['title' => 'Ratings', 'one' => 'rating', 'many' => 'ratings'],
     ];
+    /** Virtual libraries and saved searches of Calibre */
+    private const SEARCH_GROUPS = [
+        'virtual' => ['title' => 'Virtual libraries', 'one' => 'virtual library', 'many' => 'virtual libraries'],
+        'saved' => ['title' => 'Saved searches', 'one' => 'saved search', 'many' => 'saved searches'],
+    ];
     /** Kinds of groups for custom columns start with this */
     private const COLUMN = 'column-';
 
@@ -62,6 +68,7 @@ class OpdsController extends Controller {
         private Config $config,
         private BookRepository $repository,
         private Columns $columns,
+        private Searches $searches,
         private LibraryScanner $scanner,
         private CoverService $covers,
         private DownloadCopy $copies,
@@ -107,6 +114,12 @@ class OpdsController extends Controller {
             $entries[] = $this->nav(self::COLUMN . $column['key'], $column['name'], $this->feeds->route('group', ['kind' => self::COLUMN . $column['key']]),
                 'Browse by this column of your Calibre library', FeedBuilder::NAVIGATION);
         }
+        foreach (self::SEARCH_GROUPS as $kind => $labels) {
+            if ($this->searches->names($uid, $kind) !== []) {
+                $entries[] = $this->nav($kind, $labels['title'], $this->feeds->route('group', ['kind' => $kind]),
+                    'The ' . $labels['many'] . ' of your Calibre library', FeedBuilder::NAVIGATION);
+            }
+        }
         $entries[] = $this->nav('folders', 'Folders', $this->feeds->route('folders'),
             'Browse the library folder structure', FeedBuilder::ACQUISITION);
         if ($this->newsActive($uid)) {
@@ -136,6 +149,7 @@ class OpdsController extends Controller {
         string $language = '', string $format = '', int $year = 0, string $letter = '',
         string $folder = '', string $q = '', bool $standalone = false,
         int $rating = 0, string $column = '', string $value = '',
+        string $virtual = '', string $saved = '',
     ): Response {
         $uid = $this->authenticate();
         if ($uid instanceof Response) {
@@ -144,6 +158,8 @@ class OpdsController extends Controller {
         $this->refreshIndex($uid);
 
         $filter = new BookFilter();
+        $filter->virtual = $virtual !== '' ? $virtual : null;
+        $filter->saved = $saved !== '' ? $saved : null;
         $filter->author = $author !== '' ? $author : null;
         $filter->subject = $subject !== '' ? $subject : null;
         $filter->publisher = $publisher !== '' ? $publisher : null;
@@ -185,7 +201,7 @@ class OpdsController extends Controller {
             return $uid;
         }
         $column = str_starts_with($kind, self::COLUMN) ? $this->columns->find($uid, substr($kind, strlen(self::COLUMN))) : null;
-        $labels = $column !== null ? ['title' => $column['name'], 'one' => 'entry', 'many' => 'entries'] : self::GROUP_KINDS[$kind] ?? null;
+        $labels = $column !== null ? ['title' => $column['name'], 'one' => 'entry', 'many' => 'entries'] : self::GROUP_KINDS[$kind] ?? self::SEARCH_GROUPS[$kind] ?? null;
         if ($labels === null) {
             return new DataDisplayResponse('Unknown group', Http::STATUS_NOT_FOUND, ['Content-Type' => 'text/plain']);
         }
@@ -233,6 +249,16 @@ class OpdsController extends Controller {
             foreach ($this->repository->browse($uid, 'language') as $row) {
                 $feed['entries'][] = $this->nav('language:' . $row['value'], $this->languageName($row['value']),
                     $this->feeds->route('books', ['language' => $row['value']]), $this->count($row['count'], 'book'), FeedBuilder::ACQUISITION);
+            }
+            return $this->feedResponse($feed);
+        }
+        if (isset(self::SEARCH_GROUPS[$kind])) {
+            $names = $this->searches->names($uid, $kind);
+            foreach ($this->repository->browse($uid, $kind) as $row) {
+                if (isset($names[$row['value']])) {
+                    $feed['entries'][] = $this->nav($kind . ':' . $row['value'], $row['value'],
+                        $this->feeds->route('books', [$kind => $row['value']]), $this->count($row['count'], 'book'), FeedBuilder::ACQUISITION);
+                }
             }
             return $this->feedResponse($feed);
         }
@@ -698,6 +724,12 @@ class OpdsController extends Controller {
         if ($f->letter !== null) {
             $parts[] = 'starting with ' . Sorting::letterOf($f->letter);
         }
+        if ($f->virtual !== null) {
+            $parts[] = 'in the virtual library ' . $f->virtual;
+        }
+        if ($f->saved !== null) {
+            $parts[] = 'found by the saved search ' . $f->saved;
+        }
         if ($f->folder !== null) {
             $parts[] = 'in folder ' . $f->folder;
         }
@@ -715,6 +747,11 @@ class OpdsController extends Controller {
         }
         if ($f->column !== null) {
             return $this->feeds->route('group', ['kind' => self::COLUMN . $f->column]);
+        }
+        foreach (array_keys(self::SEARCH_GROUPS) as $kind) {
+            if ($f->{$kind} !== null) {
+                return $this->feeds->route('group', ['kind' => $kind]);
+            }
         }
         if ($f->year !== null) {
             return $this->feeds->route('group', ['kind' => 'year']);

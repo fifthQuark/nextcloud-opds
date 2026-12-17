@@ -12,6 +12,8 @@ class ScanResult {
     public int $unchanged = 0;
     public int $errors = 0;
     public bool $complete = true;
+    /** Virtual libraries or saved searches of Calibre, or the books they find, changed */
+    public bool $searchesChanged = false;
     public string $error = '';
     public float $seconds = 0.0;
     public int $finishedAt = 0;
