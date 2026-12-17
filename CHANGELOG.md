@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.13.1 – unreleased
+## 1.13.1 – 2026-12-17
 
 * Calibre beta: libraries of Calibre 9.16 and newer can be changed again. These versions store
   libraries in a slightly newer format, which the app did not know and therefore only read.
