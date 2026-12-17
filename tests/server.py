@@ -121,6 +121,9 @@ class Server:
             self.sh('mkdir', '-p', FILES + folder)
             local += '/.'
         run(ENGINE, 'cp', local, self.name + ':' + FILES + folder)
+        # Nextcloud 28 logs an error when a file it only knows from a scan is written in the second of its
+        # modification time, so files that were just made get an older one
+        self.sh('find', FILES + folder, '-type', 'f', '-newermt', '1 minute ago', '-exec', 'touch', '-d', '1 day ago', '{}', '+')
         self.sh('chown', '-R', 'www-data:www-data', WEB + '/data/admin')
         self.occ('files:scan', '-q', 'admin')
 
@@ -143,7 +146,9 @@ class Server:
             except ValueError:
                 continue
             if entry.get('level', 0) >= 3 and ('opds' in entry.get('app', '').lower() or 'OCA\\\\Opds' in line):
-                found.append(entry.get('message', '')[:300])
+                exception = entry.get('exception')
+                details = exception.get('Message', '') if isinstance(exception, dict) else ''
+                found.append(' | '.join(filter(None, [entry.get('message', '')[:300], details[:300]])))
         return found
 
     # ------------------------------------------------------------------ app

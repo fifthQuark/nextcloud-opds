@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.13.1 – unreleased
+
+* Calibre beta: libraries of Calibre 9.16 and newer can be changed again. These versions store
+  libraries in a slightly newer format, which the app did not know and therefore only read.
+
 ## 1.13.0 – 2026-12-15
 
 * Calibre beta: books can be deleted, one at a time from their page or several at once after

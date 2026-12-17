@@ -69,9 +69,17 @@ class CalibreTest(unittest.TestCase):
         c.set(cls.library, 1, _hash_genre='SF,Kids', _hash_read='yes', _hash_pages='412', _hash_shelf='B', _hash_notes='<p>A note</p>', _hash_stars='4', _hash_when='2026-03-04')
         # What Calibre does in the background while it is open
         c.db(cls.library, 'backup_metadata', '--all')
+        # What the viewer of Calibre 9.16 and newer remembers about books
+        db = sqlite3.connect(os.path.join(cls.library, 'metadata.db'))
+        cls.storage = db.execute("SELECT 1 FROM sqlite_master WHERE name = 'book_storage'").fetchone() is not None
+        if cls.storage:
+            db.executemany("INSERT INTO book_storage (book, format, user_type, user, timestamp, data) VALUES (?, 'EPUB', 'local', 'viewer', 1, '{}')", [(1,), (3,)])
+            db.commit()
+        db.close()
 
     def setUp(self):
-        self.addCleanup(lambda: self.assertEqual([], self.server.errors()))
+        before = len(self.server.errors())
+        self.addCleanup(lambda: self.assertEqual([], self.server.errors()[before:]))
 
     # -------------------------------------------------------------- helpers
 
@@ -404,6 +412,10 @@ class CalibreTest(unittest.TestCase):
 
         library = self.download(root)
         self.check(library)
+        if self.storage:
+            db = sqlite3.connect(os.path.join(library, 'metadata.db'))
+            self.assertEqual([(1,)], db.execute('SELECT book FROM book_storage').fetchall())
+            db.close()
         rows = self.calibre.list(library, 'genre')
         self.assertEqual(['First Book'], list(rows))
         self.assertEqual(['epub'], [f.rsplit('.', 1)[1] for f in rows['First Book']['formats']])

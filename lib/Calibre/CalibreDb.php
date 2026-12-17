@@ -9,9 +9,9 @@ namespace OCA\Opds\Calibre;
  * files belonging to the library are handled by CalibreLibrary.
  */
 class CalibreDb {
-    /** Schema versions (PRAGMA user_version) that can be changed: Calibre 4 to 9 */
+    /** Schema versions (PRAGMA user_version) that can be changed: Calibre 4 to 9 (28 since 9.16) */
     private const MIN_VERSION = 23;
-    private const MAX_VERSION = 27;
+    private const MAX_VERSION = 28;
 
     public const FIELDS = ['title', 'sort', 'authors', 'author_sort', 'series', 'series_index', 'tags', 'publisher', 'pubdate', 'languages', 'comments', 'rating', 'identifiers'];
 
