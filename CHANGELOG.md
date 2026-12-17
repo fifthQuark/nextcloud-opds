@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.14.0 – unreleased
+## 1.14.0 – 2026-12-17
 
 * Calibre beta: the virtual libraries and saved searches of a Calibre library get a list of their
   own in the book browser and the OPDS catalog. *Virtual library* at the top of the browser's side
