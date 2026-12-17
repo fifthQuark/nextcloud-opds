@@ -76,6 +76,9 @@ QUERIES = [
     'search:fav', 'vl:Tolkien', 'vl:Tolkien and rating:>4', 'search:"=rated"', 'not vl:Tolkien',
 ]
 
+# Calibre 4 searches these the old way: punctuation counts in "contains", and ^ and .. are not known
+SINCE_CALIBRE_5 = {'author:jrr', 'title:^ebene', 'tags:..classic'}
+
 SAVED = {'fav': 'rating:>=4 and tags:fantasy', 'rated': 'rating:true', 'loop': 'search:loop'}
 VIRTUAL = {'Tolkien': 'authors:tolkien', 'Science fiction': 'tags:"=Science Fiction" or #genre:=sf', 'Recent': 'date:>3daysago',
            'Broken': 'template:"{title}#@#:t:dune"', 'Loop': 'vl:Loop', 'Unread fantasy': 'vl:Tolkien and not #read:true'}

@@ -6,8 +6,9 @@
   own in the book browser and the OPDS catalog. *Virtual library* at the top of the browser's side
   bar limits all lists, counts and searches to one of them. The app runs Calibre's search language
   itself (fields, `=`, `~` and `^` matches, dates such as `date:>30daysago`, numbers, yes/no columns,
-  identifiers, `tags:#>2`, grouped search terms, user categories, `vl:` and `search:`), and the tests
-  compare it with Calibre's own search for every supported version.
+  identifiers, `tags:#>2`, grouped search terms, user categories, `vl:` and `search:`) as Calibre 5
+  and newer do; the tests compare it with Calibre's own search. Calibre 4 differed in a few details,
+  such as punctuation counting in a search for part of a name.
 
 ## 1.13.1 – 2026-12-17
 

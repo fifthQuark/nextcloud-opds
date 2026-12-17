@@ -628,7 +628,10 @@ class CalibreTest(unittest.TestCase):
 
         saved_entries = {e['value']: e for e in self.server.api('/api/browse/saved')['entries']}
         differ = []
+        old = int(re.search(r'calibre (\d+)', self.calibre.version()).group(1)) < 5
         for name, query in queries.items():
+            if old and query in search_library.SINCE_CALIBRE_5:
+                continue
             want = answers['queries'][query]
             entry = saved_entries[name]
             if query in search_library.UNSUPPORTED:
