@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace OCA\Opds\AppInfo;
 
+use OCA\Opds\Listener\UserDeletedListener;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
 use OCP\AppFramework\Bootstrap\IRegistrationContext;
+use OCP\User\Events\UserDeletedEvent;
 
 class Application extends App implements IBootstrap {
     public const APP_ID = 'opds';
@@ -17,7 +19,8 @@ class Application extends App implements IBootstrap {
     }
 
     public function register(IRegistrationContext $context): void {
-        // Services are resolved through constructor injection; nothing to register.
+        // Services are resolved through constructor injection
+        $context->registerEventListener(UserDeletedEvent::class, UserDeletedListener::class);
     }
 
     public function boot(IBootContext $context): void {

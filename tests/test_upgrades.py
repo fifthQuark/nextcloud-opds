@@ -61,6 +61,12 @@ class UpgradeTest(unittest.TestCase):
         self.assertEqual((3, 0, 0, 3), (result['total'], result['errors'], result['added'], result['updated']))
         self.server.api('/settings/calibre', {'enabled': True})
         self.assertEqual([], self.server.api('/api/calibre')['libraries'])
+        # The tables of shelves
+        books = {b['title']: b['id'] for b in self.server.api('/api/books')['books']}
+        shelf = self.server.api('/api/shelves', {'name': 'Kept', 'ids': [books['Mort'], books['Good Omens']]})
+        self.assertEqual(['Mort', 'Good Omens'], [b['title'] for b in self.server.api('/api/shelves/%d' % shelf['id'])['books']])
+        self.assertEqual(['Mort', 'Good Omens'], self.server.feed('/shelves/%d' % shelf['id']))
+        self.server.api('/api/shelves/%d' % shelf['id'], method='DELETE')
         self.assertEqual([], self.server.errors())
 
     def test_updates(self):

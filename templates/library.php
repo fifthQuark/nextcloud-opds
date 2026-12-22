@@ -6,6 +6,7 @@ declare(strict_types=1);
 $views = [
     ['home', 'All books'],
     ['recent', 'Recently added'],
+    ['shelves', 'Shelves'],
     ['author', 'Authors'],
     ['series', 'Series'],
     ['subject', 'Genres'],

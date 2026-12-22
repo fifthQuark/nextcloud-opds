@@ -41,6 +41,21 @@ jobs:
           NEXTCLOUD: ${{ matrix.nextcloud }}
         run: python3 tests/test_calibre.py
 
+  shelves:
+    name: Shelves on Nextcloud ${{ matrix.nextcloud }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        nextcloud: ['28', '35']
+    steps:
+      - uses: actions/checkout@v5
+      - name: Test
+        env:
+          NEXTCLOUD: ${{ matrix.nextcloud }}
+        run: python3 tests/test_shelves.py
+
   upgrades:
     name: Updates on Nextcloud ${{ matrix.nextcloud }} with ${{ matrix.database }}
     runs-on: ubuntu-latest

@@ -71,6 +71,8 @@ Aldiko, PocketBook, Foliate, Cantook and Calibre's "Get books" (via an OPDS plug
 | Folders | `/apps/opds/folders?path=/Books/SF` | Sub folders plus the books in that folder |
 | Download | `/apps/opds/download/{fileId}/{filename}` | Streams the file with the right MIME type |
 | Cover / thumbnail | `/apps/opds/cover/{fileId}`, `/apps/opds/thumb/{fileId}` | |
+| Shelves | `/apps/opds/shelves`, `/apps/opds/shelves/{id}` | Your shelves, and the books of one in its order |
+| Shelf with a link | `/apps/opds/shelf/{token}` | Needs no sign-in: titles, authors and covers of one shelf, no files ([TRMNL](#shelves-and-trmnl)) |
 | News | `/apps/opds/news` | The current news edition (only when News is installed and the digest is on) |
 | News EPUB | `/apps/opds/news/download/{filename}` | Builds the edition, or serves the cached copy |
 
@@ -128,6 +130,27 @@ by author (with their series), series, genre, publisher, language, year and form
 sorted, and works on phones. A book opens with its description, download buttons and a link to
 its file in Files. Files of the same name in one folder (`Emma.epub` and `Emma.pdf`) are shown as
 one book with several formats, here and in the OPDS catalog.
+
+## Shelves and TRMNL
+
+*Shelves* in the side bar of the book browser holds lists of books that you put together
+yourself, in the order you like: books to read next, or favourites to show to guests. Make a
+shelf there, then tick it on the page of a book. On the page of a shelf, the arrows under a book
+move it and × takes it off the shelf. Shelves are part of the OPDS catalog as well. A book stays
+on its shelves when its file is renamed or moved, or when it is edited in Calibre.
+
+A shelf can be shown on a [TRMNL](https://trmnl.com/) e-ink screen with the
+[OPDS Bookshelf](https://github.com/bnussbau/trmnl-opds-shelf) plugin:
+
+1. Open the shelf in the book browser and choose *Make a link*.
+2. Add the OPDS Bookshelf plugin to your TRMNL and paste the link as its *Polling URL*. It needs no
+   user name or password.
+
+Anyone who has the link can see the covers, titles and authors of the books on that shelf, and
+nothing else: no files, no descriptions, no other books. *Remove the link* or *Make a new link*
+on the page of the shelf makes the old link stop working. Books without a cover get a plain one
+with their title and author. TRMNL fetches the link from the internet, so the Nextcloud server has
+to be reachable from there.
 
 ## Calibre libraries (beta)
 
@@ -274,9 +297,10 @@ sorts people by last name.
 ```bash
 NEXTCLOUD=34 python3 tests/test_calibre.py                  # with the Calibre from the PATH, or CALIBRE=/opt/calibre
 NEXTCLOUD=34 DATABASE=mysql python3 tests/test_upgrades.py  # from every release; sqlite, mysql or pgsql
+NEXTCLOUD=34 python3 tests/test_shelves.py                  # shelves, and their links as TRMNL reads them
 ```
 
-GitHub runs both for every push to `main`, with Calibre 4 to 9 and Nextcloud 28 to 35, and before
+GitHub runs them for every push to `main`, with Calibre 4 to 9 and Nextcloud 28 to 35, and before
 every release.
 
 ## License

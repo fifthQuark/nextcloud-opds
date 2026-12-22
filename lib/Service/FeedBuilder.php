@@ -66,8 +66,16 @@ class FeedBuilder {
     }
 
     /**
+     * A link from the root of the server ("/index.php/apps/opds/..."). The TRMNL bookshelf puts
+     * covers together from the scheme and host of the feed and the address of the link.
+     */
+    public function path(string $name, array $params = []): string {
+        return $this->urlGenerator->linkToRoute('opds.opds.' . $name, $params);
+    }
+
+    /**
      * @param array{
-     *   id: string, title: string, kind: string, updated: int, self: string, start: string,
+     *   id: string, title: string, kind: string, updated: int, self: string, start?: string,
      *   up?: ?string, subtitle?: string, search?: string, opensearch?: string,
      *   next?: ?string, previous?: ?string, first?: ?string, last?: ?string,
      *   total?: ?int, perPage?: ?int, startIndex?: ?int,
@@ -98,7 +106,9 @@ class FeedBuilder {
 
         $kindType = $feed['kind'] === self::NAVIGATION ? self::TYPE_NAV : self::TYPE_ACQ;
         $this->link($w, 'self', $feed['self'], $kindType);
-        $this->link($w, 'start', $feed['start'], self::TYPE_NAV, 'Catalog');
+        if (!empty($feed['start'])) {
+            $this->link($w, 'start', $feed['start'], self::TYPE_NAV, 'Catalog');
+        }
         if (!empty($feed['up'])) {
             $this->link($w, 'up', $feed['up'], self::TYPE_NAV);
         }
@@ -139,6 +149,8 @@ class FeedBuilder {
                 $this->bookEntry($w, $entry['book'], $entry);
             } elseif (($entry['type'] ?? '') === 'publication') {
                 $this->publicationEntry($w, $entry);
+            } elseif (($entry['type'] ?? '') === 'shown') {
+                $this->shownEntry($w, $entry['book'], $entry);
             } else {
                 $this->navEntry($w, $entry);
             }
@@ -329,11 +341,35 @@ class FeedBuilder {
         $w->endElement();
     }
 
+    /**
+     * A book of a shelf that is shown to anyone with its link: its title, its authors and its cover.
+     * The TRMNL bookshelf reads one <author> and takes the second link for the cover.
+     *
+     * @param array<string,mixed> $entry id, updated, cover, thumbnail, coverType
+     */
+    private function shownEntry(\XMLWriter $w, Book $book, array $entry): void {
+        $w->startElement('entry');
+        $w->writeElement('title', $book->title !== '' ? $book->title : $book->name);
+        $w->writeElement('id', (string)$entry['id']);
+        $w->writeElement('updated', $this->date((int)$entry['updated']));
+        if ($book->authors !== []) {
+            $w->startElement('author');
+            $w->writeElement('name', $book->authorString());
+            $w->endElement();
+        }
+        $this->link($w, 'http://opds-spec.org/image', (string)$entry['cover'], (string)$entry['coverType']);
+        $this->link($w, 'http://opds-spec.org/image/thumbnail', (string)$entry['thumbnail'], (string)$entry['coverType']);
+        $w->endElement();
+    }
+
+    /** @param string $type empty when it is not known beforehand */
     private function link(\XMLWriter $w, string $rel, string $href, string $type, ?string $title = null): void {
         $w->startElement('link');
         $w->writeAttribute('rel', $rel);
         $w->writeAttribute('href', $href);
-        $w->writeAttribute('type', $type);
+        if ($type !== '') {
+            $w->writeAttribute('type', $type);
+        }
         if ($title !== null && $title !== '') {
             $w->writeAttribute('title', $title);
         }

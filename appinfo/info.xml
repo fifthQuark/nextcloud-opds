@@ -18,6 +18,8 @@ sort and download from.
 * Covers are extracted from the books and served as OPDS images/thumbnails.
 * Browse the same library inside Nextcloud: covers, search, authors, series,
   genres and downloads.
+* Put books on shelves of your own, and show a shelf on a TRMNL e-ink screen
+  with the OPDS Bookshelf plugin.
 * Beta, off by default: edit the metadata and covers of Calibre libraries.
 * With the News app installed, a News entry offers the latest articles of all
   or selected feeds and folders as an EPUB: one part per feed, one chapter per
@@ -25,7 +27,7 @@ sort and download from.
 * Log in from your reader with your Nextcloud user name and an app password
   (Settings > Security > Devices & sessions).
     ]]></description>
-    <version>1.14.0</version>
+    <version>1.15.0</version>
     <licence>agpl</licence>
     <author homepage="https://github.com/fifthQuark">fifthQuark</author>
     <namespace>Opds</namespace>

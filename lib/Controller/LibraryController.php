@@ -16,6 +16,7 @@ use OCA\Opds\Service\Columns;
 use OCA\Opds\Service\Config;
 use OCA\Opds\Service\LibraryScanner;
 use OCA\Opds\Service\Searches;
+use OCA\Opds\Service\Shelves;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -50,6 +51,7 @@ class LibraryController extends Controller {
         private BookRepository $repository,
         private Columns $columns,
         private Searches $searches,
+        private Shelves $shelves,
         private LibraryScanner $scanner,
         private CalibreLibrary $calibre,
         private LoggerInterface $logger,
@@ -210,8 +212,107 @@ class LibraryController extends Controller {
             ], $main->custom),
             'folder' => $main->parent,
             'added' => $main->indexedAt,
+            'shelves' => $this->shelves->shelvesOf($uid, $main),
             'calibre' => $this->calibreInfo($uid, $main),
         ]);
+    }
+
+    // ---------------------------------------------------------------- shelves
+
+    /** All shelves, with a few covers and the number of books of each */
+    #[NoAdminRequired]
+    public function shelves(): JSONResponse {
+        $uid = $this->uid();
+        return new JSONResponse(['shelves' => array_map(fn (array $shelf): array => $this->shelfInfo($uid, $shelf), $this->shelves->all($uid))]);
+    }
+
+    /** @param list<int> $ids books to put on the new shelf */
+    #[NoAdminRequired]
+    public function createShelf(string $name = '', array $ids = []): JSONResponse {
+        $uid = $this->uid();
+        try {
+            $shelf = $this->shelves->create($uid, $name);
+            $this->shelves->add($uid, $shelf['id'], array_map('intval', $ids));
+        } catch (\InvalidArgumentException $e) {
+            return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+        }
+        return new JSONResponse($this->shelfInfo($uid, $shelf));
+    }
+
+    /** One shelf with its books, in its order */
+    #[NoAdminRequired]
+    public function shelf(int $id): JSONResponse {
+        $uid = $this->uid();
+        $shelf = $this->shelves->find($uid, $id);
+        if ($shelf === null) {
+            return $this->noShelf();
+        }
+        return new JSONResponse($this->shelfInfo($uid, $shelf, false) + [
+            'books' => array_map(fn (array $books): array => $this->card($books), $this->shelves->books($uid, $id)),
+        ]);
+    }
+
+    #[NoAdminRequired]
+    public function renameShelf(int $id, string $name = ''): JSONResponse {
+        $uid = $this->uid();
+        if ($this->shelves->find($uid, $id) === null) {
+            return $this->noShelf();
+        }
+        try {
+            return new JSONResponse(['name' => $this->shelves->rename($uid, $id, $name)]);
+        } catch (\InvalidArgumentException $e) {
+            return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+        }
+    }
+
+    #[NoAdminRequired]
+    public function deleteShelf(int $id): JSONResponse {
+        $this->shelves->delete($this->uid(), $id);
+        return new JSONResponse(['deleted' => true]);
+    }
+
+    /** @param list<int> $ids a file of each book */
+    #[NoAdminRequired]
+    public function shelveBooks(int $id, array $ids = []): JSONResponse {
+        $uid = $this->uid();
+        try {
+            $added = $this->shelves->add($uid, $id, array_map('intval', $ids));
+        } catch (\InvalidArgumentException $e) {
+            return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+        }
+        return new JSONResponse(['added' => $added]);
+    }
+
+    /** @param list<int> $ids a file of each book */
+    #[NoAdminRequired]
+    public function unshelveBooks(int $id, array $ids = []): JSONResponse {
+        $uid = $this->uid();
+        if ($this->shelves->find($uid, $id) === null) {
+            return $this->noShelf();
+        }
+        return new JSONResponse(['removed' => $this->shelves->remove($uid, $id, array_map('intval', $ids))]);
+    }
+
+    /** @param list<int> $ids a file of each book, in the new order */
+    #[NoAdminRequired]
+    public function orderShelf(int $id, array $ids = []): JSONResponse {
+        $uid = $this->uid();
+        if ($this->shelves->find($uid, $id) === null) {
+            return $this->noShelf();
+        }
+        $this->shelves->order($uid, $id, array_map('intval', $ids));
+        return new JSONResponse(['ordered' => true]);
+    }
+
+    /** Turns the link that needs no sign-in on or off, or replaces it with a new one */
+    #[NoAdminRequired]
+    public function shareShelf(int $id, bool $public = false, bool $renew = false): JSONResponse {
+        $uid = $this->uid();
+        if ($this->shelves->find($uid, $id) === null) {
+            return $this->noShelf();
+        }
+        $token = $this->shelves->share($uid, $id, $public, $renew);
+        return new JSONResponse(['link' => $token !== null ? $this->publicLink($token) : '']);
     }
 
     /** Looks for new and changed files unless that happened recently. */
@@ -303,6 +404,44 @@ class LibraryController extends Controller {
             'rated' => $this->repository->hasRatings($uid),
             'columns' => array_map(static fn (array $c): array => ['kind' => self::COLUMN . $c['key'], 'key' => $c['key'], 'name' => $c['name'], 'type' => $c['type']], $this->columns->browsable($uid)),
         ];
+    }
+
+    /**
+     * @param array{id: int, name: string, token: ?string, updated: int} $shelf
+     * @return array<string,mixed>
+     */
+    private function shelfInfo(string $uid, array $shelf, bool $covers = true): array {
+        $info = [
+            'id' => $shelf['id'],
+            'name' => $shelf['name'],
+            'link' => $shelf['token'] !== null ? $this->publicLink($shelf['token']) : '',
+            'opds' => $this->urls->linkToRouteAbsolute('opds.opds.shelf', ['id' => $shelf['id']]),
+        ];
+        if ($covers) {
+            $books = $this->shelves->books($uid, $shelf['id']);
+            $info['count'] = count($books);
+            $info['covers'] = [];
+            foreach ($books as $formats) {
+                foreach ($formats as $book) {
+                    if ($book->hasCover) {
+                        $info['covers'][] = $this->coverUrl($book, 'thumbnail');
+                        break;
+                    }
+                }
+                if (count($info['covers']) === 3) {
+                    break;
+                }
+            }
+        }
+        return $info;
+    }
+
+    private function publicLink(string $token): string {
+        return $this->urls->linkToRouteAbsolute('opds.opds.publicShelf', ['token' => $token]);
+    }
+
+    private function noShelf(): JSONResponse {
+        return new JSONResponse(['error' => 'This shelf does not exist any more'], Http::STATUS_NOT_FOUND);
     }
 
     /** A filter limited to the virtual library chosen in the book browser */

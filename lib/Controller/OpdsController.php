@@ -17,6 +17,7 @@ use OCA\Opds\Service\CoverService;
 use OCA\Opds\Service\FeedBuilder;
 use OCA\Opds\Service\LibraryScanner;
 use OCA\Opds\Service\Searches;
+use OCA\Opds\Service\Shelves;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
@@ -25,10 +26,12 @@ use OCP\AppFramework\Http\DataDisplayResponse;
 use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Http\StreamResponse;
 use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\App\IAppManager;
 use OCP\Files\File;
 use OCP\Files\IRootFolder;
 use OCP\IPreview;
 use OCP\IRequest;
+use OCP\IUserManager;
 use OCP\IUserSession;
 use Psr\Log\LoggerInterface;
 
@@ -69,6 +72,9 @@ class OpdsController extends Controller {
         private BookRepository $repository,
         private Columns $columns,
         private Searches $searches,
+        private Shelves $shelves,
+        private IUserManager $users,
+        private IAppManager $apps,
         private LibraryScanner $scanner,
         private CoverService $covers,
         private DownloadCopy $copies,
@@ -119,6 +125,10 @@ class OpdsController extends Controller {
                 $entries[] = $this->nav($kind, $labels['title'], $this->feeds->route('group', ['kind' => $kind]),
                     'The ' . $labels['many'] . ' of your Calibre library', FeedBuilder::NAVIGATION);
             }
+        }
+        if ($this->shelves->all($uid) !== []) {
+            $entries[] = $this->nav('shelves', 'Shelves', $this->feeds->route('shelves'),
+                'The shelves you put together in the book browser', FeedBuilder::NAVIGATION);
         }
         $entries[] = $this->nav('folders', 'Folders', $this->feeds->route('folders'),
             'Browse the library folder structure', FeedBuilder::ACQUISITION);
@@ -412,6 +422,180 @@ class OpdsController extends Controller {
             }
         }
         return $this->acquisitionFeed($uid, $filter, $sort, $order, max(1, $page), $title, $up, $subfolders, 'folders', ['path' => $path]);
+    }
+
+    #[PublicPage]
+    #[NoCSRFRequired]
+    public function shelves(): Response {
+        $uid = $this->authenticate();
+        if ($uid instanceof Response) {
+            return $uid;
+        }
+        $entries = [];
+        foreach ($this->shelves->all($uid) as $shelf) {
+            $entry = $this->nav('shelf:' . $shelf['id'], $shelf['name'], $this->feeds->route('shelf', ['id' => $shelf['id']]),
+                $this->count(count($this->shelves->books($uid, $shelf['id'])), 'book'), FeedBuilder::ACQUISITION);
+            $entry['updated'] = $shelf['updated'];
+            $entries[] = $entry;
+        }
+        return $this->feedResponse([
+            'id' => 'urn:nextcloud-opds:shelves',
+            'title' => 'Shelves',
+            'kind' => FeedBuilder::NAVIGATION,
+            'updated' => max([0, ...array_column($entries, 'updated')]) ?: $this->time->getTime(),
+            'self' => $this->feeds->route('shelves'),
+            'start' => $this->feeds->route('root'),
+            'up' => $this->feeds->route('root'),
+            'search' => $this->searchTemplate(),
+            'entries' => $entries,
+        ]);
+    }
+
+    /** The books of a shelf, in its order */
+    #[PublicPage]
+    #[NoCSRFRequired]
+    public function shelf(int $id): Response {
+        $uid = $this->authenticate();
+        if ($uid instanceof Response) {
+            return $uid;
+        }
+        $shelf = $this->shelves->find($uid, $id);
+        if ($shelf === null) {
+            return $this->notFound();
+        }
+        $works = $this->shelves->books($uid, $id);
+        return $this->feedResponse([
+            'id' => 'urn:nextcloud-opds:shelf:' . $id,
+            'title' => $shelf['name'],
+            'subtitle' => $this->count(count($works), 'book'),
+            'kind' => FeedBuilder::ACQUISITION,
+            'updated' => $shelf['updated'] ?: $this->time->getTime(),
+            'self' => $this->feeds->route('shelf', ['id' => $id]),
+            'start' => $this->feeds->route('root'),
+            'up' => $this->feeds->route('shelves'),
+            'search' => $this->searchTemplate(),
+            'entries' => array_map(fn (array $books): array => $this->bookEntry($books), $works),
+        ]);
+    }
+
+    /**
+     * A shelf for anyone who has its link, such as a TRMNL screen: titles, authors and covers, but
+     * no files and nothing else of the library. Links start at the root of the server, as the
+     * TRMNL bookshelf expects.
+     */
+    #[PublicPage]
+    #[NoCSRFRequired]
+    public function publicShelf(string $token): Response {
+        $shelf = $this->sharedShelf($token);
+        if ($shelf === null) {
+            return $this->notFound();
+        }
+        $entries = [];
+        foreach ($this->shelves->books($shelf['uid'], $shelf['id']) as $books) {
+            $cover = $this->coverOf($books);
+            $params = ['token' => $token, 'id' => $cover->fileId];
+            $version = '?v=' . $cover->coverVersion();
+            $entries[] = [
+                'type' => 'shown',
+                'book' => $books[0],
+                // Tells nothing about the library
+                'id' => 'urn:nextcloud-opds:shown:' . sha1($token . '/' . $books[0]->work()),
+                'updated' => max(array_map(static fn (Book $b): int => $b->mtime, $books)),
+                'cover' => $this->feeds->path('publicCover', $params) . $version,
+                'thumbnail' => $this->feeds->path('publicThumbnail', $params) . $version,
+                'coverType' => $cover->hasCover ? 'image/jpeg' : '',
+            ];
+        }
+        return $this->feedResponse([
+            'id' => 'urn:nextcloud-opds:shown:' . sha1($token),
+            'title' => $shelf['name'],
+            'kind' => FeedBuilder::ACQUISITION,
+            'updated' => $shelf['updated'] ?: $this->time->getTime(),
+            'self' => $this->feeds->path('publicShelf', ['token' => $token]),
+            'entries' => $entries,
+        ]);
+    }
+
+    #[PublicPage]
+    #[NoCSRFRequired]
+    public function publicCover(string $token, int $id): Response {
+        return $this->publicImage($token, $id, false);
+    }
+
+    #[PublicPage]
+    #[NoCSRFRequired]
+    public function publicThumbnail(string $token, int $id): Response {
+        return $this->publicImage($token, $id, true);
+    }
+
+    /** The cover of a book on a shelf that has a link, or a plain one with its title when it has none */
+    private function publicImage(string $token, int $id, bool $thumbnail): Response {
+        $shelf = $this->sharedShelf($token);
+        if ($shelf === null) {
+            return $this->notFound();
+        }
+        foreach ($this->shelves->books($shelf['uid'], $shelf['id']) as $books) {
+            foreach ($books as $book) {
+                if ($book->fileId === $id) {
+                    return $this->imageOf($shelf['uid'], $book, $thumbnail)
+                        ?? $this->imageResponse($this->plainCover($books[0]), 'image/svg+xml', $book->coverVersion() . 'p');
+                }
+            }
+        }
+        return $this->notFound();
+    }
+
+    /** @return array{id: int, name: string, token: ?string, updated: int, uid: string}|null */
+    private function sharedShelf(string $token): ?array {
+        // Tokens have 32 random letters and digits, which nobody can guess, so wrong ones are not throttled:
+        // TRMNL polls from few addresses, and a forgotten old link must not slow down the shelves of others.
+        $shelf = $this->shelves->findByToken($token);
+        if ($shelf === null) {
+            return null;
+        }
+        $user = $this->users->get($shelf['uid']);
+        if ($user === null || !$user->isEnabled() || !$this->apps->isEnabledForUser(Application::APP_ID, $user)) {
+            return null;
+        }
+        return $shelf;
+    }
+
+    /** @param non-empty-list<Book> $books */
+    private function coverOf(array $books): Book {
+        foreach ($books as $book) {
+            if ($book->hasCover) {
+                return $book;
+            }
+        }
+        return $books[0];
+    }
+
+    /** A cover with the title and the authors, for books without a cover of their own */
+    private function plainCover(Book $book): string {
+        $lines = [];
+        $line = '';
+        foreach (preg_split('/\s+/u', trim($book->title !== '' ? $book->title : $book->name)) ?: [] as $word) {
+            if ($line !== '' && mb_strlen($line . ' ' . $word) > 16) {
+                $lines[] = $line;
+                $line = '';
+            }
+            $line = $line === '' ? $word : $line . ' ' . $word;
+        }
+        $lines[] = $line;
+        if (count($lines) > 6) {
+            $lines = array_slice($lines, 0, 6);
+            $lines[5] .= '…';
+        }
+        $text = '';
+        $y = 100 - count($lines) * 12;
+        foreach ($lines as $i => $l) {
+            $text .= '<text x="100" y="' . ($y + $i * 26) . '" font-size="22" font-weight="bold">' . htmlspecialchars(mb_strimwidth($l, 0, 24, '…'), ENT_XML1) . '</text>';
+        }
+        $author = mb_strimwidth($book->authorString(), 0, 30, '…');
+        return '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300" viewBox="0 0 200 300">'
+            . '<rect x="1" y="1" width="198" height="298" fill="#fff" stroke="#000" stroke-width="2"/>'
+            . '<g font-family="sans-serif" text-anchor="middle" fill="#000">' . $text
+            . '<text x="100" y="250" font-size="15">' . htmlspecialchars($author, ENT_XML1) . '</text></g></svg>';
     }
 
     #[PublicPage]
@@ -771,9 +955,12 @@ class OpdsController extends Controller {
             return $uid;
         }
         $book = $this->repository->findByFileId($uid, $id);
-        if ($book === null) {
-            return $this->notFound();
-        }
+        return ($book !== null ? $this->imageOf($uid, $book, $thumbnail) : null) ?? $this->notFound();
+    }
+
+    /** The stored cover, or a preview of the file; null when there is neither */
+    private function imageOf(string $uid, Book $book, bool $thumbnail): ?Response {
+        $id = $book->fileId;
         $stored = $this->covers->get($uid, $id, $thumbnail);
         if ($stored !== null) {
             $data = $stored->getContent();
@@ -793,7 +980,7 @@ class OpdsController extends Controller {
                 $this->logger->debug('OPDS: preview failed for ' . $book->path . ': ' . $e->getMessage(), ['app' => Application::APP_ID]);
             }
         }
-        return $this->notFound();
+        return null;
     }
 
     private function imageResponse(string $data, string $mime, string $etag): Response {

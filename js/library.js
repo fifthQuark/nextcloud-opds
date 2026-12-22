@@ -27,6 +27,8 @@
     let languageNames = {};
     const valueLabels = {};
     let notice = ''; // shown once by the next view
+    let shelfCache = null; // the shelves, for the page of a book
+    let shelvesChanged = false; // a book was put on or taken off a shelf in the dialog
 
     // -------------------------------------------------------------- helpers
 
@@ -178,7 +180,7 @@
         notice = '';
         $('ol-scroll').scrollTop = 0;
         for (const a of root.querySelectorAll('.ol-nav a[data-view]')) {
-            const own = view === 'books' ? activeView(params) : view;
+            const own = view === 'books' ? activeView(params) : view === 'shelf' ? 'shelves' : view;
             a.toggleAttribute('aria-current', a.dataset.view === own);
             if (a.dataset.view === own) {
                 a.setAttribute('aria-current', 'page');
@@ -188,6 +190,10 @@
             $('ol-search').value = params.q || '';
         }
         drawScopeNote(view);
+        if (view === 'shelves' || view === 'shelf') {
+            $('ol-sort').hidden = true;
+            return view === 'shelves' ? showShelves(mine) : showShelf(Number(params.id), mine);
+        }
         const isList = !(view in KINDS);
         $('ol-sort').hidden = !isList;
         if (!isList) {
@@ -548,6 +554,306 @@
             el('span', { class: 'ol-card-title' }, book.title),
             book.authors.length ? el('span', { class: 'ol-sub' }, book.authors.join(', ')) : null,
             sub ? el('span', { class: 'ol-sub ol-series' }, sub) : null));
+    }
+
+    // -------------------------------------------------------------- shelves
+
+    async function loadShelves() {
+        const data = await api('GET', '/api/shelves');
+        shelfCache = data.shelves;
+        return data.shelves;
+    }
+
+    /** @param {number[]} [ids] books to put on the new shelf */
+    function newShelfForm(onCreated, ids) {
+        const input = el('input', { type: 'text', required: true, maxLength: 255, placeholder: 'Name of a new shelf', 'aria-label': 'Name of a new shelf', autocomplete: 'off' });
+        const button = el('button', { type: 'submit', class: ids ? null : 'primary' }, ids ? 'Make and put the book on it' : 'Make shelf');
+        const status = el('p', { class: 'ol-status', role: 'status' });
+        const form = el('form', { class: 'ol-new-shelf', onsubmit: async (e) => {
+            e.preventDefault();
+            const name = input.value.trim();
+            if (!name) {
+                return;
+            }
+            button.disabled = true;
+            status.className = 'ol-status';
+            status.textContent = '';
+            try {
+                const shelf = await api('POST', '/api/shelves', { name, ids: ids || [] });
+                shelfCache = null;
+                input.value = '';
+                onCreated(shelf);
+            } catch (problem) {
+                status.textContent = problem.message;
+                status.className = 'ol-status ol-error';
+            } finally {
+                button.disabled = false;
+            }
+        } }, el('div', { class: 'ol-rename-row' }, input, button), status);
+        form.input = input;
+        return form;
+    }
+
+    async function showShelves(mine) {
+        $('ol-title').textContent = 'Shelves';
+        content.setAttribute('aria-busy', 'true');
+        let shelves;
+        try {
+            shelves = await loadShelves();
+        } catch (e) {
+            if (mine === requestId) {
+                message(e.message, true);
+            }
+            return;
+        } finally {
+            content.removeAttribute('aria-busy');
+        }
+        if (mine !== requestId) {
+            return;
+        }
+        $('ol-count').textContent = shelves.length ? String(shelves.length) : '';
+        content.append(newShelfForm((shelf) => go('shelf', { id: shelf.id })));
+        if (!shelves.length) {
+            content.append(el('p', { class: 'ol-explain' }, 'A shelf holds the books you choose, in the order you like: '
+                + 'books to read next, favourites to show to guests. Put books on a shelf from their pages. '
+                + 'Your shelves are in the OPDS catalog as well, and a shelf can be shown on a TRMNL e-ink screen.'));
+            return;
+        }
+        content.append(el('ul', { class: 'ol-tiles' }, shelves.map((s) => {
+            const item = tile({ label: s.name, covers: s.covers, count: s.count }, '#/shelf' + query({ id: s.id }));
+            if (s.link) {
+                item.querySelector('.ol-sub').append(' · has a link');
+            }
+            return item;
+        })));
+    }
+
+    async function showShelf(id, mine) {
+        $('ol-title').textContent = 'Shelf';
+        content.setAttribute('aria-busy', 'true');
+        let shelf;
+        try {
+            shelf = await api('GET', '/api/shelves/' + id);
+        } catch (e) {
+            if (mine === requestId) {
+                message(e.message, true);
+                content.append(el('p', { class: 'ol-crumb' }, el('a', { href: '#/shelves' }, 'All shelves')));
+            }
+            return;
+        } finally {
+            content.removeAttribute('aria-busy');
+        }
+        if (mine !== requestId) {
+            return;
+        }
+        $('ol-title').textContent = shelf.name;
+        const grid = el('ul', { class: 'ol-grid ol-shelf' });
+        const count = () => {
+            $('ol-count').textContent = plural(grid.children.length, 'book');
+            message(grid.children.length ? '' : 'This shelf is empty. To put a book on it, open the book and tick “' + shelf.name + '”.');
+        };
+        const save = async () => {
+            try {
+                await api('POST', '/api/shelves/' + id + '/order', { ids: [...grid.children].map((li) => Number(li.dataset.id)) });
+            } catch (e) {
+                message(e.message, true);
+            }
+        };
+        const shelved = (book) => {
+            const li = card(book);
+            const move = (button, later) => {
+                const other = later ? li.nextElementSibling : li.previousElementSibling;
+                if (other) {
+                    if (later) {
+                        other.after(li);
+                    } else {
+                        other.before(li);
+                    }
+                    button.focus();
+                    save();
+                }
+            };
+            const earlier = el('button', { type: 'button', title: 'Move earlier', 'aria-label': 'Move ' + book.title + ' earlier', onclick: () => move(earlier, false) }, '←');
+            const later = el('button', { type: 'button', title: 'Move later', 'aria-label': 'Move ' + book.title + ' later', onclick: () => move(later, true) }, '→');
+            const remove = el('button', { type: 'button', title: 'Take off this shelf', 'aria-label': 'Take ' + book.title + ' off this shelf', onclick: async () => {
+                remove.disabled = true;
+                try {
+                    await api('POST', '/api/shelves/' + id + '/remove', { ids: [book.id] });
+                    const next = li.nextElementSibling || li.previousElementSibling;
+                    li.remove();
+                    count();
+                    if (next) {
+                        next.querySelector('.ol-card').focus();
+                    }
+                } catch (e) {
+                    message(e.message, true);
+                    remove.disabled = false;
+                }
+            } }, '×');
+            li.append(el('div', { class: 'ol-shelf-tools' }, earlier, later, remove));
+            return li;
+        };
+        grid.append(...shelf.books.map(shelved));
+        content.append(el('p', { class: 'ol-crumb' }, 'in ', el('a', { href: '#/shelves' }, 'Shelves')), shelfTools(shelf), shelfLink(shelf), grid);
+        count();
+    }
+
+    /** Renaming and deleting a shelf */
+    function shelfTools(shelf) {
+        const box = el('div', { class: 'ol-rename' });
+        const rename = el('button', { type: 'button', onclick: () => {
+            const input = el('input', { type: 'text', value: shelf.name, required: true, maxLength: 255, id: 'ol-shelf-name', autocomplete: 'off' });
+            const status = el('p', { class: 'ol-status', role: 'status' });
+            const save = el('button', { type: 'submit', class: 'primary' }, 'Rename');
+            const cancel = el('button', { type: 'button', onclick: start }, 'Cancel');
+            box.replaceChildren(el('form', { onsubmit: async (e) => {
+                e.preventDefault();
+                save.disabled = cancel.disabled = true;
+                try {
+                    const data = await api('PUT', '/api/shelves/' + shelf.id, { name: input.value });
+                    shelf.name = data.name;
+                    $('ol-title').textContent = data.name;
+                    shelfCache = null;
+                    start();
+                } catch (problem) {
+                    status.textContent = problem.message;
+                    status.className = 'ol-status ol-error';
+                    save.disabled = cancel.disabled = false;
+                }
+            } }, el('label', { htmlFor: input.id }, 'New name of this shelf'), el('div', { class: 'ol-rename-row' }, input, save, cancel), status));
+            input.focus();
+            input.select();
+        } }, 'Rename shelf…');
+        const remove = el('button', { type: 'button', class: 'ol-delete', onclick: async () => {
+            if (!window.confirm('Delete the shelf “' + shelf.name + '”? Its books stay in the library.' + (shelf.link ? ' Its link stops working.' : ''))) {
+                return;
+            }
+            remove.disabled = true;
+            try {
+                await api('DELETE', '/api/shelves/' + shelf.id);
+                shelfCache = null;
+                notice = 'Deleted the shelf “' + shelf.name + '”.';
+                go('shelves');
+            } catch (problem) {
+                message(problem.message, true);
+                remove.disabled = false;
+            }
+        } }, 'Delete shelf…');
+        function start() {
+            box.replaceChildren(rename, remove);
+        }
+        start();
+        return box;
+    }
+
+    /** The link that shows a shelf without signing in, to a TRMNL screen for example */
+    function shelfLink(shelf) {
+        const box = el('section', { class: 'ol-share', 'aria-labelledby': 'ol-share-title' });
+        const status = el('p', { class: 'ol-status', role: 'status' });
+        const set = async (body, button) => {
+            button.disabled = true;
+            try {
+                const data = await api('POST', '/api/shelves/' + shelf.id + '/link', body);
+                shelf.link = data.link;
+                draw(body.renew ? 'Made a new link. The old one does not work any more.' : '');
+            } catch (problem) {
+                status.textContent = problem.message;
+                status.className = 'ol-status ol-error';
+                button.disabled = false;
+            }
+        };
+        const draw = (note) => {
+            status.className = 'ol-status';
+            status.textContent = note || '';
+            const heading = el('h3', { id: 'ol-share-title' }, 'Show on a TRMNL screen');
+            if (!shelf.link) {
+                const make = el('button', { type: 'button', onclick: () => set({ public: true }, make) }, 'Make a link');
+                box.replaceChildren(heading,
+                    el('p', null, 'The OPDS Bookshelf plugin of TRMNL shows the covers, titles and authors of a shelf. '
+                        + 'It needs a link that works without signing in. Anyone who has the link can see these books, '
+                        + 'but not their files or anything else of your library.'),
+                    el('div', { class: 'ol-actions' }, make), status);
+                return;
+            }
+            const input = el('input', { type: 'text', readOnly: true, value: shelf.link, 'aria-label': 'Link to this shelf', onfocus: (e) => e.target.select() });
+            const copy = el('button', { type: 'button', onclick: async () => {
+                try {
+                    await navigator.clipboard.writeText(shelf.link);
+                    status.textContent = 'Copied the link.';
+                } catch (e) {
+                    input.focus();
+                    status.textContent = 'Press Ctrl+C to copy the link.';
+                }
+            } }, 'Copy');
+            const renew = el('button', { type: 'button', onclick: () => {
+                if (window.confirm('Make a new link? The current one stops working, also on your TRMNL.')) {
+                    set({ public: true, renew: true }, renew);
+                }
+            } }, 'Make a new link');
+            const off = el('button', { type: 'button', class: 'ol-delete', onclick: () => {
+                if (window.confirm('Remove the link? The shelf can then only be seen by you, and TRMNL cannot show it any more.')) {
+                    set({ public: false }, off);
+                }
+            } }, 'Remove the link');
+            box.replaceChildren(heading,
+                el('p', null, 'Paste this link as the Polling URL of the OPDS Bookshelf plugin on TRMNL. '
+                    + 'Anyone who has it can see the covers, titles and authors on this shelf, nothing else.'),
+                el('div', { class: 'ol-rename-row' }, input, copy),
+                el('div', { class: 'ol-actions' }, renew, off), status);
+        };
+        draw();
+        return box;
+    }
+
+    /** The shelves on the page of a book, to put it on them or take it off */
+    function shelvesBox(book) {
+        const box = el('section', { class: 'ol-book-shelves', 'aria-labelledby': 'ol-book-shelves' });
+        const on = new Set(book.shelves || []);
+        const draw = async () => {
+            let shelves;
+            try {
+                shelves = shelfCache || await loadShelves();
+            } catch (e) {
+                box.replaceChildren(el('p', { class: 'ol-sub ol-error' }, e.message));
+                return;
+            }
+            const status = el('p', { class: 'ol-status', role: 'status' });
+            const checks = shelves.map((shelf) => {
+                const input = el('input', { type: 'checkbox', checked: on.has(shelf.id), onchange: async () => {
+                    input.disabled = true;
+                    status.textContent = '';
+                    try {
+                        await api('POST', '/api/shelves/' + shelf.id + (input.checked ? '/books' : '/remove'), { ids: [book.id] });
+                        if (input.checked) {
+                            on.add(shelf.id);
+                        } else {
+                            on.delete(shelf.id);
+                        }
+                        shelvesChanged = true;
+                    } catch (problem) {
+                        input.checked = !input.checked;
+                        status.textContent = problem.message;
+                        status.className = 'ol-status ol-error';
+                    } finally {
+                        input.disabled = false;
+                    }
+                } });
+                return el('label', { class: 'ol-check' }, input, shelf.name);
+            });
+            const more = el('button', { type: 'button', class: 'ol-inline', onclick: () => {
+                const form = newShelfForm((shelf) => {
+                    on.add(shelf.id);
+                    shelvesChanged = true;
+                    draw();
+                }, [book.id]);
+                more.replaceWith(form);
+                form.input.focus();
+            } }, 'New shelf…');
+            box.replaceChildren(el('h4', { id: 'ol-book-shelves' }, 'Shelves'),
+                checks.length ? el('div', { class: 'ol-checks' }, checks) : null, more, status);
+        };
+        draw();
+        return box;
     }
 
     // ------------------------------------------------------- several books
@@ -961,6 +1267,7 @@
                 files,
                 actions.length ? el('div', { class: 'ol-actions' }, actions) : null,
                 actions.length || note ? status : null,
+                shelvesBox(book),
                 book.calibre && book.calibre.readOnly ? el('p', { class: 'ol-sub' }, 'Cannot be edited: ' + book.calibre.readOnly + '.') : null,
                 book.description ? el('div', { class: 'ol-description' }, book.description.split('\n').map((t) => el('p', null, t))) : null,
                 facts)));
@@ -1483,6 +1790,11 @@
         if (parse().params.book) {
             history.replaceState(null, '', withoutBook());
         }
+        if (shelvesChanged && ['shelf', 'shelves'].includes(parse().view)) {
+            shownList = null;
+            route();
+        }
+        shelvesChanged = false;
     });
     dialog.addEventListener('click', (e) => {
         if (e.target === dialog) {
@@ -1556,7 +1868,7 @@
 
     function drawScopeNote(view) {
         const note = $('ol-scope-note');
-        const limited = scope && view !== 'virtual';
+        const limited = scope && !['virtual', 'shelves', 'shelf'].includes(view);
         note.hidden = !limited;
         if (limited) {
             const all = el('button', { type: 'button', class: 'ol-inline' }, 'Show all books');

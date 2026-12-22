@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.15.0 – unreleased
+
+* Shelves: lists of books that you put together yourself in the book browser, in the order you
+  like. Tick a shelf on the page of a book to put the book on it; arrows on the page of the shelf
+  change the order. Shelves are in the OPDS catalog too, and a book stays on its shelves when its
+  file is renamed or moved.
+* A shelf can get a link that works without signing in, for the
+  [OPDS Bookshelf](https://github.com/bnussbau/trmnl-opds-shelf) plugin of TRMNL e-ink screens. It
+  shows only the covers, titles and authors of that shelf, and can be removed or replaced at any time.
+
 ## 1.14.0 – 2026-12-17
 
 * Calibre beta: the virtual libraries and saved searches of a Calibre library get a list of their

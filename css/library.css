@@ -184,3 +184,27 @@
 /* deleting */
 .ol-delete { color: var(--color-error-text, var(--color-error)); }
 button.ol-inline { margin: 0; padding: 0 4px; min-height: 0; border: 0; background: none; }
+
+/* Shelves */
+.ol-new-shelf { max-width: 640px; margin: -6px 0 18px; }
+.ol-new-shelf .ol-rename-row button { margin: 0; }
+.ol-new-shelf .ol-status:empty { display: none; }
+.ol-explain { max-width: 640px; color: var(--color-text-maxcontrast); }
+.ol-share { max-width: 640px; margin: 0 0 24px; padding: 12px 16px; border: 1px solid var(--color-border); border-radius: var(--border-radius-large, 10px); }
+.ol-share h3 { margin: 0 0 6px; font-size: 1.05em; font-weight: 600; }
+.ol-share p { margin: 0 0 8px; }
+.ol-share .ol-rename-row button { margin: 0; }
+.ol-share .ol-actions { margin: 8px 0 0; flex-wrap: wrap; }
+.ol-share .ol-status:empty { display: none; }
+.ol-shelf > li { display: flex; flex-direction: column; }
+.ol-shelf-tools { display: flex; justify-content: center; gap: 6px; margin-top: auto; padding-top: 6px; }
+.ol-shelf-tools button { margin: 0; min-width: 34px; min-height: 30px; padding: 0 8px; }
+.ol-shelf > li:first-child .ol-shelf-tools button:first-child,
+.ol-shelf > li:last-child .ol-shelf-tools button:nth-child(2) { visibility: hidden; }
+.ol-book-shelves { margin: 14px 0; }
+.ol-book-shelves h4 { margin: 0 0 4px; font-size: 1em; font-weight: 600; }
+.ol-book-shelves .ol-new-shelf { margin: 6px 0 0; }
+.ol-book-shelves .ol-status:empty { display: none; }
+.ol-checks { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-bottom: 4px; }
+.ol-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.ol-check input { margin: 0; cursor: pointer; }

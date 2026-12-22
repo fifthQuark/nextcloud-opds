@@ -5,7 +5,8 @@ declare(strict_types=1);
 /**
  * All catalog routes are public pages that perform their own HTTP Basic
  * authentication (user name + app password) so that e-reader apps, which do
- * not have a Nextcloud session cookie, can use them.
+ * not have a Nextcloud session cookie, can use them. Only shelves that their
+ * owner has given a link can be read without signing in.
  */
 return [
     'routes' => [
@@ -22,6 +23,13 @@ return [
         ['name' => 'opds#thumbnail', 'url' => '/thumb/{id}', 'verb' => 'GET'],
         ['name' => 'opds#news', 'url' => '/news', 'verb' => 'GET'],
         ['name' => 'opds#newsDownload', 'url' => '/news/download/{name}', 'verb' => 'GET', 'requirements' => ['name' => '.+']],
+        ['name' => 'opds#shelves', 'url' => '/shelves', 'verb' => 'GET'],
+        ['name' => 'opds#shelf', 'url' => '/shelves/{id}', 'verb' => 'GET', 'requirements' => ['id' => '\d+']],
+
+        // Shelves that anyone with the link may see, without signing in: titles, authors and covers only
+        ['name' => 'opds#publicShelf', 'url' => '/shelf/{token}', 'verb' => 'GET'],
+        ['name' => 'opds#publicCover', 'url' => '/shelf/{token}/cover/{id}', 'verb' => 'GET', 'requirements' => ['id' => '\d+']],
+        ['name' => 'opds#publicThumbnail', 'url' => '/shelf/{token}/thumb/{id}', 'verb' => 'GET', 'requirements' => ['id' => '\d+']],
 
         // Personal settings (session + CSRF protected, used by the web UI)
         ['name' => 'settings#save', 'url' => '/settings', 'verb' => 'POST'],
@@ -38,6 +46,15 @@ return [
         ['name' => 'library#browse', 'url' => '/api/browse/{kind}', 'verb' => 'GET'],
         ['name' => 'library#author', 'url' => '/api/author', 'verb' => 'GET'],
         ['name' => 'library#refresh', 'url' => '/api/refresh', 'verb' => 'POST'],
+        ['name' => 'library#shelves', 'url' => '/api/shelves', 'verb' => 'GET'],
+        ['name' => 'library#createShelf', 'url' => '/api/shelves', 'verb' => 'POST'],
+        ['name' => 'library#shelf', 'url' => '/api/shelves/{id}', 'verb' => 'GET', 'requirements' => ['id' => '\d+']],
+        ['name' => 'library#renameShelf', 'url' => '/api/shelves/{id}', 'verb' => 'PUT', 'requirements' => ['id' => '\d+']],
+        ['name' => 'library#deleteShelf', 'url' => '/api/shelves/{id}', 'verb' => 'DELETE', 'requirements' => ['id' => '\d+']],
+        ['name' => 'library#shelveBooks', 'url' => '/api/shelves/{id}/books', 'verb' => 'POST', 'requirements' => ['id' => '\d+']],
+        ['name' => 'library#unshelveBooks', 'url' => '/api/shelves/{id}/remove', 'verb' => 'POST', 'requirements' => ['id' => '\d+']],
+        ['name' => 'library#orderShelf', 'url' => '/api/shelves/{id}/order', 'verb' => 'POST', 'requirements' => ['id' => '\d+']],
+        ['name' => 'library#shareShelf', 'url' => '/api/shelves/{id}/link', 'verb' => 'POST', 'requirements' => ['id' => '\d+']],
 
         // Calibre libraries (beta, has to be turned on by the user)
         ['name' => 'calibre#update', 'url' => '/api/books/{id}', 'verb' => 'PUT', 'requirements' => ['id' => '\d+']],

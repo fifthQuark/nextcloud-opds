@@ -4,7 +4,7 @@ define('OC_CONSOLE', 1);
 require '/var/www/html/lib/base.php';
 
 $db = \OC::$server->get(\OCP\IDBConnection::class);
-foreach (['opds_books', 'opds_terms'] as $table) {
+foreach (['opds_books', 'opds_terms', 'opds_shelves', 'opds_shelf_books'] as $table) {
     if ($db->tableExists($table)) {
         $db->dropTable($table);
     }
