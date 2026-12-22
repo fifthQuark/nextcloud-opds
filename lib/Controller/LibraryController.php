@@ -15,6 +15,7 @@ use OCA\Opds\Db\BookRepository;
 use OCA\Opds\Service\Columns;
 use OCA\Opds\Service\Config;
 use OCA\Opds\Service\LibraryScanner;
+use OCA\Opds\Service\Notes;
 use OCA\Opds\Service\Searches;
 use OCA\Opds\Service\Shelves;
 use OCP\AppFramework\Controller;
@@ -37,7 +38,7 @@ use Psr\Log\LoggerInterface;
  */
 class LibraryController extends Controller {
     private const PAGE_SIZE = 60;
-    private const KINDS = ['author', 'series', 'subject', 'publisher', 'language', 'year', 'format', 'rating', 'virtual', 'saved'];
+    private const KINDS = ['author', 'series', 'subject', 'publisher', 'language', 'year', 'format', 'rating', 'virtual', 'saved', 'category'];
     /** Kinds of lists for custom columns start with this */
     private const COLUMN = 'column-';
 
@@ -52,6 +53,7 @@ class LibraryController extends Controller {
         private Columns $columns,
         private Searches $searches,
         private Shelves $shelves,
+        private Notes $notes,
         private LibraryScanner $scanner,
         private CalibreLibrary $calibre,
         private LoggerInterface $logger,
@@ -85,12 +87,13 @@ class LibraryController extends Controller {
         string $author = '', string $subject = '', string $publisher = '', string $series = '',
         string $language = '', string $format = '', int $year = 0, string $q = '', bool $standalone = false,
         int $rating = 0, string $column = '', string $value = '',
-        string $virtual = '', string $saved = '', string $scope = '',
+        string $virtual = '', string $saved = '', string $scope = '', string $category = '',
     ): JSONResponse {
         $uid = $this->uid();
         $filter = $this->scoped($scope);
         $filter->virtual = $virtual !== '' ? $virtual : null;
         $filter->saved = $saved !== '' ? $saved : null;
+        $filter->category = $category !== '' ? $category : null;
         $filter->author = $author !== '' ? $author : null;
         $filter->subject = $subject !== '' ? $subject : null;
         $filter->publisher = $publisher !== '' ? $publisher : null;
@@ -120,7 +123,11 @@ class LibraryController extends Controller {
             'sort' => $sort,
             'order' => $order,
             'books' => array_map(fn (array $books): array => $this->card($books), $result['works']),
-        ]);
+        ] + ($page === 1 ? [
+            // What Calibre knows about the author, series and so on of the list
+            'note' => $this->notes->forFilter($uid, $filter),
+            'items' => $filter->category !== null ? $this->categoryItems($uid, $filter->category) : [],
+        ] : []));
     }
 
     #[NoAdminRequired]
@@ -159,7 +166,7 @@ class LibraryController extends Controller {
         }
         return new JSONResponse([
             'entries' => $entries,
-            'nested' => $column !== null ? $column['hierarchy'] : $kind === 'subject' && $this->columns->nestedSubjects($uid),
+            'nested' => $column !== null ? $column['hierarchy'] : ($kind === 'subject' && $this->columns->nestedSubjects($uid)) || $kind === 'category',
         ]);
     }
 
@@ -212,6 +219,8 @@ class LibraryController extends Controller {
             ], $main->custom),
             'folder' => $main->parent,
             'added' => $main->indexedAt,
+            // What Calibre knows about its authors and series
+            'notes' => $this->bookNotes($uid, $main),
             'shelves' => $this->shelves->shelvesOf($uid, $main),
             'calibre' => $this->calibreInfo($uid, $main),
         ]);
@@ -324,7 +333,7 @@ class LibraryController extends Controller {
             return new JSONResponse(['changed' => false, 'complete' => true, 'error' => '']);
         }
         return new JSONResponse([
-            'changed' => $result->added + $result->updated + $result->removed > 0 || $result->searchesChanged,
+            'changed' => $result->added + $result->updated + $result->removed > 0 || $result->searchesChanged || $result->notesChanged,
             'complete' => $result->complete,
             'error' => $result->error,
             'summary' => $result->summary(),
@@ -442,6 +451,42 @@ class LibraryController extends Controller {
 
     private function noShelf(): JSONResponse {
         return new JSONResponse(['error' => 'This shelf does not exist any more'], Http::STATUS_NOT_FOUND);
+    }
+
+    /**
+     * What a user category holds, each with the list of its books when there is one.
+     *
+     * @return list<array{kind: string, label: string, value: string, params: array<string,string>|null}>
+     */
+    private function categoryItems(string $uid, string $name): array {
+        $out = [];
+        foreach ($this->searches->items($uid, $name) as [$value, $field]) {
+            $field = mb_strtolower($field);
+            $column = str_starts_with($field, '#') ? $this->columns->find($uid, Book::columnKey(substr($field, 1))) : null;
+            [$kind, $label, $params] = match (true) {
+                $field === 'authors' => ['Author', $value, ['author' => $value]],
+                $field === 'tags' => ['Genre', $value, ['subject' => $value]],
+                $field === 'series' => ['Series', $value, ['series' => $value]],
+                $field === 'publisher' => ['Publisher', $value, ['publisher' => $value]],
+                $field === 'languages' => ['Language', $this->languageName(Languages::fromCalibre($value)), ['language' => Languages::fromCalibre($value)]],
+                $column !== null => [$column['name'], Columns::label($column['type'], $value), ['column' => $column['key'], 'value' => $value]],
+                default => [ucfirst(ltrim($field, '#')), $value, null],
+            };
+            $out[] = ['kind' => $kind, 'label' => $label, 'value' => $value, 'params' => $params];
+        }
+        return $out;
+    }
+
+    /** @return list<array{kind: string, name: string, text: string}> */
+    private function bookNotes(string $uid, Book $book): array {
+        $out = [];
+        foreach ($this->notes->find($uid, 'author', $book->authors) as $name => $text) {
+            $out[] = ['kind' => 'author', 'name' => (string)$name, 'text' => $text];
+        }
+        if ($book->series !== '' && ($text = $this->notes->get($uid, 'series', $book->series)) !== '') {
+            $out[] = ['kind' => 'series', 'name' => $book->series, 'text' => $text];
+        }
+        return $out;
     }
 
     /** A filter limited to the virtual library chosen in the book browser */

@@ -14,9 +14,9 @@
         author: 'Authors', series: 'Series', subject: 'Genres', publisher: 'Publishers',
         language: 'Languages', year: 'Years', format: 'Formats',
     };
-    const FILTERS = ['author', 'series', 'subject', 'publisher', 'language', 'year', 'format', 'rating', 'column', 'value', 'standalone', 'virtual', 'saved', 'q'];
+    const FILTERS = ['author', 'series', 'subject', 'publisher', 'language', 'year', 'format', 'rating', 'column', 'value', 'standalone', 'virtual', 'saved', 'category', 'q'];
     const COLUMN = 'column-';
-    const SEARCH_KINDS = { virtual: 'Virtual libraries', saved: 'Saved searches' };
+    const SEARCH_KINDS = { virtual: 'Virtual libraries', saved: 'Saved searches', category: 'User categories' };
     const SCOPE_KEY = 'opds-library-scope';
     const extraKinds = new Set();
     let scope = ''; // virtual library that every list is limited to
@@ -245,6 +245,9 @@
         }
         if (params.saved) {
             return params.saved;
+        }
+        if (params.category) {
+            return params.category;
         }
         if (params.column && params.value) {
             return (KINDS[COLUMN + params.column] || params.column) + ': ' + (valueLabels[params.column + ' ' + params.value] || params.value);
@@ -495,6 +498,15 @@
             if (mine !== requestId) {
                 return;
             }
+            if (data.page === 1) {
+                // What Calibre knows about the author, series and so on, and what a user category holds
+                const extra = [
+                    ...(data.items && data.items.length ? [categoryItems(data.items)] : []),
+                    ...(data.note ? [noteBox(data.note)] : []),
+                ];
+                const bar = current.grid.previousElementSibling;
+                (bar && bar.classList.contains('ol-select') ? bar : current.grid).before(...extra);
+            }
             current.page = data.page;
             current.pages = data.pages;
             current.grid.append(...data.books.map(card));
@@ -515,6 +527,30 @@
                 content.removeAttribute('aria-busy');
             }
         }
+    }
+
+    /** A note of Calibre, shortened when it is long */
+    function noteBox(text, title) {
+        const box = el('section', { class: 'ol-note' }, title ? el('h4', null, title) : null,
+            el('div', { class: 'ol-note-text' }, text.split('\n').map((t) => el('p', null, t))));
+        if (text.length > 600) {
+            box.classList.add('ol-note-short');
+            const more = el('button', { type: 'button', class: 'ol-inline', 'aria-expanded': 'false', onclick: () => {
+                const open = !box.classList.toggle('ol-note-short');
+                more.textContent = open ? 'Show less' : 'Show more';
+                more.setAttribute('aria-expanded', String(open));
+            } }, 'Show more');
+            box.append(more);
+        }
+        return box;
+    }
+
+    /** The authors, genres and so on of a user category */
+    function categoryItems(items) {
+        return el('nav', { class: 'ol-chips', 'aria-label': 'In this category' }, items.map((item) => {
+            const parts = [item.label, el('span', { class: 'ol-chip-count' }, item.kind)];
+            return item.params ? el('a', { class: 'ol-chip', href: '#/books' + query(item.params) }, parts) : el('span', { class: 'ol-chip' }, parts);
+        }));
     }
 
     function emptyText(params) {
@@ -850,7 +886,7 @@
                 form.input.focus();
             } }, 'New shelf…');
             box.replaceChildren(el('h4', { id: 'ol-book-shelves' }, 'Shelves'),
-                checks.length ? el('div', { class: 'ol-checks' }, checks) : null, more, status);
+                ...(checks.length ? [el('div', { class: 'ol-checks' }, checks)] : []), more, status);
         };
         draw();
         return box;
@@ -1270,7 +1306,8 @@
                 shelvesBox(book),
                 book.calibre && book.calibre.readOnly ? el('p', { class: 'ol-sub' }, 'Cannot be edited: ' + book.calibre.readOnly + '.') : null,
                 book.description ? el('div', { class: 'ol-description' }, book.description.split('\n').map((t) => el('p', null, t))) : null,
-                facts)));
+                facts,
+                (book.notes || []).map((n) => noteBox(n.text, (n.kind === 'series' ? 'About the series ' : 'About ') + n.name)))));
     }
 
     /** Where deleted books end up, for the question before deleting */

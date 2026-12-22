@@ -27,6 +27,8 @@ class BookFilter {
     public ?string $virtual = null;
     /** Name of a saved search of a Calibre library */
     public ?string $saved = null;
+    /** Name of a user category of a Calibre library ("A.B" is a part of "A") */
+    public ?string $category = null;
     /** Virtual library that everything is limited to, as chosen in the book browser */
     public ?string $scope = null;
     /** Key of a custom column, together with $value */

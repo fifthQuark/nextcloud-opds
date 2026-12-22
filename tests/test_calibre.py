@@ -691,6 +691,80 @@ class CalibreTest(unittest.TestCase):
         self.assertEqual(['Children of Dune', 'Dune'], found(virtual='Herbert'))
         self.assertEqual([], found(virtual='Tolkien'))
 
+    def test_user_categories_and_notes(self):
+        library = os.path.join(self.dir('notes-' + uuid.uuid4().hex[:8]), 'library')
+        shutil.copytree(self.library, library)
+        categories = {'Favourites': [['Ann Author', 'authors', 0], ['Humour', 'tags', 0]], 'Favourites.Writers': [['Ben Writer', 'authors', 0]],
+                      'Other': [['SF', '#genre', 0], ['Nobody', 'authors', 0]]}
+        script = 'from calibre.library import db; import json; d = db(%r).new_api; d.set_pref("user_categories", json.loads(%r))' % (library, json.dumps(categories))
+        notes = int(re.search(r'calibre (\d+)', self.calibre.version()).group(1)) >= 7
+        if notes:
+            # Calibre 7 and newer keep notes about authors, tags and so on
+            for field, value, doc in [('authors', 'Ann Author', '<p>Ann wrote <b>books</b> &amp; more.</p><p>Second line</p>'),
+                                      ('tags', 'Humour', '<div>Funny ones</div>'), ('series', 'Saga', '<p>A long saga</p>'),
+                                      ('#genre', 'SF', '<p>Science fiction</p>'), ('authors', 'Ben Writer', '<p>%s</p>' % ('Ben. ' * 400))]:
+                script += '; d.set_notes_for(%r, d.get_item_id(%r, %r), %r)' % (field, field, value, doc)
+        self.calibre.tool('calibre-debug', '-c', script)
+        root = '/' + uuid.uuid4().hex[:8]
+        self.server.put(library, root)
+        self.open(root)
+
+        def found(**params):
+            return sorted(card['title'] for card in self.server.api('/api/books?' + urllib.parse.urlencode(params))['books'])
+
+        # As Calibre finds them, with the categories below
+        browse = self.server.api('/api/browse/category')
+        self.assertTrue(browse['nested'])
+        self.assertEqual({'Favourites': 3, 'Favourites.Writers': 1, 'Other': 1}, {e['value']: e['count'] for e in browse['entries']})
+        for name in categories:
+            want = search_library.calibre_search(self.calibre, library, '@%s:.true' % name)
+            titles = {1: 'First Book', 2: 'Second Book', 3: 'Third Book'}
+            self.assertEqual(sorted(titles[i] for i in want), found(category=name), name)
+        data = self.server.api('/api/books?' + urllib.parse.urlencode({'category': 'Favourites'}))
+        self.assertEqual([('Author', 'Ann Author', {'author': 'Ann Author'}), ('Genre', 'Humour', {'subject': 'Humour'})],
+                         [(i['kind'], i['label'], i['params']) for i in data['items']])
+        other = self.server.api('/api/books?' + urllib.parse.urlencode({'category': 'Other'}))['items']
+        self.assertEqual([('Genre', 'SF', {'column': 'genre', 'value': 'SF'}), ('Author', 'Nobody', {'author': 'Nobody'})],
+                         [(i['kind'], i['label'], i['params']) for i in other])
+        self.assertIn('User categories', self.server.feed('/'))
+        self.assertEqual(['Favourites', 'Other'], self.server.feed('/group/category'))
+        self.assertEqual(['All books in Favourites', 'Writers'], self.server.feed('/group/category?parent=Favourites'))
+        self.assertEqual(['First Book', 'Second Book', 'Third Book'], sorted(self.server.feed('/books?category=Favourites')))
+
+        if not notes:
+            self.assertEqual('', self.server.api('/api/books?author=Ann%20Author')['note'])
+            return
+        note = self.server.api('/api/books?author=Ann%20Author')['note']
+        self.assertEqual('Ann wrote books & more.\nSecond line', note)
+        self.assertEqual('Funny ones', self.server.api('/api/books?subject=Humour')['note'])
+        self.assertEqual('A long saga', self.server.api('/api/books?series=Saga')['note'])
+        self.assertEqual('A long saga', self.server.api('/api/books?series=Saga&author=Ann%20Author')['note'])
+        self.assertEqual('Science fiction', self.server.api('/api/books?column=genre&value=SF')['note'])
+        self.assertEqual('', self.server.api('/api/books?author=Ann%20Author&subject=Humour')['note'])
+        self.assertEqual('', self.server.api('/api/books?q=Ann')['note'])
+        first = self.server.books()['First Book']
+        self.assertEqual([('author', 'Ann Author'), ('series', 'Saga')], [(n['kind'], n['name']) for n in first['notes']])
+        # In the catalog
+        status, body, _ = self.server.request('/books?author=Ann%20Author')
+        self.assertIn('Ann wrote books &amp; more.', body.decode())
+        status, body, _ = self.server.request('/group/author')
+        self.assertIn('Ann wrote books &amp; more. Second line', body.decode())
+        self.assertIn('Ben. Ben.', body.decode())
+        self.assertLess(len(body), 3000)
+
+        # Changed in Calibre
+        self.calibre.tool('calibre-debug', '-c', 'from calibre.library import db; d = db(%r).new_api; '
+                          'd.set_notes_for("authors", d.get_item_id("authors", "Ann Author"), "<p>Changed</p>"); '
+                          'd.set_notes_for("tags", d.get_item_id("tags", "Humour"), "")' % library)
+        self.server.put(os.path.join(library, '.calnotes'), root + '/.calnotes')
+        self.server.scan()
+        self.assertEqual('Changed', self.server.api('/api/books?author=Ann%20Author')['note'])
+        self.assertEqual('', self.server.api('/api/books?subject=Humour')['note'])
+        # A renamed author keeps the note
+        self.rename('author', 'Ann Author', 'Ann Other')
+        self.server.scan()
+        self.assertEqual('Changed', self.server.api('/api/books?author=Ann%20Other')['note'])
+
     def test_outdated_page(self):
         self.upload()
         old = self.server.books()['First Book']

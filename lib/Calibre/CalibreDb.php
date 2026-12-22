@@ -254,6 +254,34 @@ class CalibreDb {
         return null;
     }
 
+    /**
+     * The names of the items of a field that Calibre can keep notes about, by their ids.
+     *
+     * @param string $field as Calibre calls it: authors, tags, series, publisher, languages or "#" and the label of a custom column
+     * @return array<int,string>
+     */
+    public function itemNames(string $field): array {
+        $sql = match ($field) {
+            'authors' => 'SELECT id, name AS v FROM authors',
+            'tags' => 'SELECT id, name AS v FROM tags',
+            'series' => 'SELECT id, name AS v FROM series',
+            'publisher' => 'SELECT id, name AS v FROM publishers',
+            'languages' => 'SELECT id, lang_code AS v FROM languages',
+            default => null,
+        };
+        if ($sql === null && str_starts_with($field, '#')) {
+            $column = $this->column(substr($field, 1));
+            if ($column !== null && $column['normalized'] && $column['type'] !== 'rating') {
+                $sql = 'SELECT id, value AS v FROM custom_column_' . $column['id'];
+            }
+        }
+        $names = [];
+        foreach ($sql !== null ? $this->optional($sql) : [] as $row) {
+            $names[(int)$row['id']] = (string)$row['v'];
+        }
+        return $names;
+    }
+
     public function tagsHierarchy(): bool {
         return in_array('tags', $this->hierarchies(), true);
     }
@@ -265,18 +293,20 @@ class CalibreDb {
     }
 
     /**
-     * The virtual libraries and saved searches of the library, each with the ids of the books it finds,
-     * or why it cannot be shown.
+     * The virtual libraries, saved searches and user categories of the library, each with the ids of the
+     * books it holds, or why it cannot be shown. A user category also lists its items.
      *
-     * @return array{virtual: array<string,array{query: string, ids: list<int>, error: string}>, saved: array<string,array{query: string, ids: list<int>, error: string}>}
+     * @return array{virtual: array<string,array{query: string, ids: list<int>, error: string}>, saved: array<string,array{query: string, ids: list<int>, error: string}>, category: array<string,array{query: string, ids: list<int>, error: string, items: list<array{0: string, 1: string}>}>}
      */
     public function searches(?\DateTimeImmutable $now = null): array {
         $virtual = $this->pref('virtual_libraries');
         $saved = $this->pref('saved_searches');
+        $categories = $this->pref('user_categories');
         $virtual = is_array($virtual) ? array_filter($virtual, 'is_string') : [];
         $saved = is_array($saved) ? array_filter($saved, 'is_string') : [];
-        $out = ['virtual' => [], 'saved' => []];
-        if ($virtual === [] && $saved === []) {
+        $categories = is_array($categories) ? array_filter($categories, 'is_array') : [];
+        $out = ['virtual' => [], 'saved' => [], 'category' => []];
+        if ($virtual === [] && $saved === [] && $categories === []) {
             return $out;
         }
         $matcher = $this->matcher($virtual, $saved, $now);
@@ -290,6 +320,15 @@ class CalibreDb {
                 }
                 $out[$kind][(string)$name] = $entry;
             }
+        }
+        foreach ($categories as $name => $items) {
+            $list = [];
+            foreach ($items as $item) {
+                if (is_array($item) && is_string($item[0] ?? null) && is_string($item[1] ?? null)) {
+                    $list[] = [$item[0], $item[1]];
+                }
+            }
+            $out['category'][(string)$name] = ['query' => '', 'ids' => $matcher->category((string)$name), 'error' => '', 'items' => $list];
         }
         return $out;
     }

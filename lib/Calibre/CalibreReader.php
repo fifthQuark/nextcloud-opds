@@ -82,6 +82,11 @@ class CalibreReader {
         return $this->db->searches();
     }
 
+    /** @return array<int,string> */
+    public function itemNames(string $field): array {
+        return $this->db->itemNames($field);
+    }
+
     /** @return array<string,mixed>|null */
     public function record(int $id): ?array {
         return $this->db->get($id);

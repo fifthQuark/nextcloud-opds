@@ -10,12 +10,12 @@ use OCA\Opds\Db\BookRepository;
 use OCP\Files\Folder;
 
 /**
- * The virtual libraries and saved searches of the user's Calibre libraries. Which books they find
- * is kept in the index as terms of the kinds "virtual" and "saved"; here is what they are and
- * why one cannot be shown.
+ * The virtual libraries, saved searches and user categories of the user's Calibre libraries. Which
+ * books they hold is kept in the index as terms of the kinds "virtual", "saved" and "category"; here
+ * is what they are and why one cannot be shown.
  */
 class Searches {
-    public const KINDS = ['virtual' => 'Virtual libraries', 'saved' => 'Saved searches'];
+    public const KINDS = ['virtual' => 'Virtual libraries', 'saved' => 'Saved searches', 'category' => 'User categories'];
 
     public function __construct(
         private Config $config,
@@ -32,7 +32,7 @@ class Searches {
      */
     public function update(string $uid, array $readers, bool $partial): bool {
         $old = $this->stored($uid);
-        $new = ['virtual' => [], 'saved' => []];
+        $new = ['virtual' => [], 'saved' => [], 'category' => []];
         $changed = false;
         foreach ($readers as $reader) {
             $found = $reader->searches();
@@ -40,7 +40,7 @@ class Searches {
             foreach ($found as $kind => $list) {
                 foreach ($list as $name => $entry) {
                     // The first library with this name wins
-                    $new[$kind][$name] ??= ['query' => $entry['query'], 'error' => $entry['error']];
+                    $new[$kind][$name] ??= ['query' => $entry['query'], 'error' => $entry['error']] + (isset($entry['items']) ? ['items' => $entry['items']] : []);
                 }
             }
         }
@@ -63,7 +63,7 @@ class Searches {
      * Brings the index up to date after books of one library changed.
      *
      * @param list<int> $ids all books of the library
-     * @param array{virtual: array<string,array{query: string, ids: list<int>, error: string}>, saved: array<string,array{query: string, ids: list<int>, error: string}>} $found
+     * @param array<string,array<string,array{query: string, ids: list<int>, error: string}>> $found by kind
      */
     public function sync(string $uid, Folder $library, array $ids, array $found): bool {
         $wanted = [];
@@ -99,14 +99,27 @@ class Searches {
         return $this->stored($uid)[$kind][$name]['query'] ?? null;
     }
 
-    /** @return array{virtual: array<string,array{query: string, error: string}>, saved: array<string,array{query: string, error: string}>} */
+    /**
+     * What a user category holds: an author, a tag and so on, by the name of the field in Calibre.
+     *
+     * @return list<array{0: string, 1: string}> value, field
+     */
+    public function items(string $uid, string $name): array {
+        return $this->stored($uid)['category'][$name]['items'] ?? [];
+    }
+
+    /** @return array<string,array<string,array{query: string, error: string, items?: list<array{0: string, 1: string}>}>> by kind */
     private function stored(string $uid): array {
         $data = json_decode($this->config->getUserValueRaw($uid, 'calibre_searches'), true);
-        $out = ['virtual' => [], 'saved' => []];
+        $out = ['virtual' => [], 'saved' => [], 'category' => []];
         foreach (array_keys($out) as $kind) {
             foreach (is_array($data[$kind] ?? null) ? $data[$kind] : [] as $name => $entry) {
                 if (is_array($entry)) {
                     $out[$kind][(string)$name] = ['query' => (string)($entry['query'] ?? ''), 'error' => (string)($entry['error'] ?? '')];
+                    if (is_array($entry['items'] ?? null)) {
+                        $out[$kind][(string)$name]['items'] = array_values(array_filter($entry['items'],
+                            static fn ($i): bool => is_array($i) && is_string($i[0] ?? null) && is_string($i[1] ?? null)));
+                    }
                 }
             }
         }

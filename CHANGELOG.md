@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.16.0 – unreleased
+
+* Calibre beta: user categories get a list of their own in the book browser and the OPDS catalog,
+  nested as in Calibre. A category holds the books of its authors, tags, series and so on, and of
+  the categories below it; its page links to each of them.
+* Calibre beta: the notes that Calibre 7 and newer keep about authors, tags, series, publishers,
+  languages and values of custom columns are shown above their books, on the page of a book for
+  its authors and series, and in the descriptions of the OPDS catalog. Images in notes are left out.
+* The page of a book no longer shows "null" above "New shelf…" when there are no shelves yet.
+
 ## 1.15.0 – 2026-12-22
 
 * Shelves: lists of books that you put together yourself in the book browser, in the order you

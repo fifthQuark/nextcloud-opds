@@ -790,6 +790,17 @@ final class Matcher {
     }
 
     /**
+     * The books of a user category: those with one of its items, also of the categories below it.
+     *
+     * @return list<int>
+     */
+    public function category(string $name): array {
+        $found = array_keys($this->categorySearch(mb_strtolower($name), '.true', $this->all));
+        sort($found);
+        return $found;
+    }
+
+    /**
      * @param array<int,true> $candidates
      * @return array<int,true>
      */

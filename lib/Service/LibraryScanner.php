@@ -37,6 +37,7 @@ class LibraryScanner {
         private CalibreLibrary $calibre,
         private Columns $columns,
         private Searches $searches,
+        private Notes $notes,
         private IPreview $preview,
         private ITimeFactory $time,
         private LoggerInterface $logger,
@@ -118,6 +119,11 @@ class LibraryScanner {
                     $result->searchesChanged = $this->searches->update($uid, $readers, $failed !== []);
                 } catch (\Throwable $e) {
                     $this->logger->warning('OPDS: cannot run the virtual libraries and saved searches of ' . $uid . ': ' . $e->getMessage(), ['app' => Application::APP_ID, 'exception' => $e]);
+                }
+                try {
+                    $result->notesChanged = $this->notes->update($uid, $readers, $failed !== []);
+                } catch (\Throwable $e) {
+                    $this->logger->warning('OPDS: cannot read the notes of the Calibre libraries of ' . $uid . ': ' . $e->getMessage(), ['app' => Application::APP_ID, 'exception' => $e]);
                 }
             }
 
@@ -223,6 +229,7 @@ class LibraryScanner {
     public function reset(string $uid): void {
         $this->repository->deleteAll($uid);
         $this->covers->deleteAll($uid);
+        $this->notes->deleteAll($uid);
         $this->config->setLastScan($uid, 0);
         $this->config->setLastScanReport($uid, '');
     }

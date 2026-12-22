@@ -16,6 +16,7 @@ use OCA\Opds\Service\Config;
 use OCA\Opds\Service\CoverService;
 use OCA\Opds\Service\FeedBuilder;
 use OCA\Opds\Service\LibraryScanner;
+use OCA\Opds\Service\Notes;
 use OCA\Opds\Service\Searches;
 use OCA\Opds\Service\Shelves;
 use OCP\AppFramework\Controller;
@@ -54,10 +55,11 @@ class OpdsController extends Controller {
         'format' => ['title' => 'Formats', 'one' => 'format', 'many' => 'formats'],
         'rating' => ['title' => 'Ratings', 'one' => 'rating', 'many' => 'ratings'],
     ];
-    /** Virtual libraries and saved searches of Calibre */
+    /** Virtual libraries, saved searches and user categories of Calibre */
     private const SEARCH_GROUPS = [
         'virtual' => ['title' => 'Virtual libraries', 'one' => 'virtual library', 'many' => 'virtual libraries'],
         'saved' => ['title' => 'Saved searches', 'one' => 'saved search', 'many' => 'saved searches'],
+        'category' => ['title' => 'User categories', 'one' => 'user category', 'many' => 'user categories'],
     ];
     /** Kinds of groups for custom columns start with this */
     private const COLUMN = 'column-';
@@ -73,6 +75,7 @@ class OpdsController extends Controller {
         private Columns $columns,
         private Searches $searches,
         private Shelves $shelves,
+        private Notes $notes,
         private IUserManager $users,
         private IAppManager $apps,
         private LibraryScanner $scanner,
@@ -159,7 +162,7 @@ class OpdsController extends Controller {
         string $language = '', string $format = '', int $year = 0, string $letter = '',
         string $folder = '', string $q = '', bool $standalone = false,
         int $rating = 0, string $column = '', string $value = '',
-        string $virtual = '', string $saved = '',
+        string $virtual = '', string $saved = '', string $category = '',
     ): Response {
         $uid = $this->authenticate();
         if ($uid instanceof Response) {
@@ -170,6 +173,7 @@ class OpdsController extends Controller {
         $filter = new BookFilter();
         $filter->virtual = $virtual !== '' ? $virtual : null;
         $filter->saved = $saved !== '' ? $saved : null;
+        $filter->category = $category !== '' ? $category : null;
         $filter->author = $author !== '' ? $author : null;
         $filter->subject = $subject !== '' ? $subject : null;
         $filter->publisher = $publisher !== '' ? $publisher : null;
@@ -194,7 +198,8 @@ class OpdsController extends Controller {
             $order = in_array($sort, Config::NEWEST_FIRST, true) ? 'desc' : $this->config->getDefaultOrder($uid);
         }
 
-        return $this->acquisitionFeed($uid, $filter, $sort, $order, max(1, $page), $this->titleFor($uid, $filter), $this->upFor($uid, $filter));
+        return $this->acquisitionFeed($uid, $filter, $sort, $order, max(1, $page), $this->titleFor($uid, $filter), $this->upFor($uid, $filter),
+            note: $this->notes->forFilter($uid, $filter));
     }
 
     #[PublicPage]
@@ -216,7 +221,7 @@ class OpdsController extends Controller {
             return new DataDisplayResponse('Unknown group', Http::STATUS_NOT_FOUND, ['Content-Type' => 'text/plain']);
         }
         $this->refreshIndex($uid);
-        $nested = $column !== null ? $column['hierarchy'] : $kind === 'subject' && $this->columns->nestedSubjects($uid);
+        $nested = $column !== null ? $column['hierarchy'] : ($kind === 'subject' && $this->columns->nestedSubjects($uid)) || $kind === 'category';
         $parent = $nested ? $parent : '';
         $here = array_filter(['kind' => $kind, 'parent' => $parent, 'letter' => $letter], static fn (string $v): bool => $v !== '');
         $self = $this->feeds->route('group', $here + ($sort !== 'name' ? ['sort' => $sort] : []));
@@ -264,11 +269,23 @@ class OpdsController extends Controller {
         }
         if (isset(self::SEARCH_GROUPS[$kind])) {
             $names = $this->searches->names($uid, $kind);
-            foreach ($this->repository->browse($uid, $kind) as $row) {
-                if (isset($names[$row['value']])) {
-                    $feed['entries'][] = $this->nav($kind . ':' . $row['value'], $row['value'],
-                        $this->feeds->route('books', [$kind => $row['value']]), $this->count($row['count'], 'book'), FeedBuilder::ACQUISITION);
+            $rows = array_values(array_filter($this->repository->browse($uid, $kind), static fn (array $row): bool => isset($names[$row['value']])));
+            if ($nested) {
+                // "A.B" is a user category below "A"
+                $rows = Columns::level(array_map(static fn (array $row): array => ['value' => (string)$row['value']] + $row, $rows), $parent);
+                if ($parent !== '') {
+                    $feed['entries'][] = $this->nav($kind . ':all:' . $parent, 'All books in ' . $parent,
+                        $this->feeds->route('books', [$kind => $parent]), '', FeedBuilder::ACQUISITION);
                 }
+            }
+            foreach ($rows as $row) {
+                if (($row['children'] ?? 0) > 0) {
+                    $feed['entries'][] = $this->nav($kind . ':' . $row['value'], (string)$row['label'], $this->feeds->route('group', ['kind' => $kind, 'parent' => $row['value']]),
+                        $this->count($row['count'], 'book') . ', divided further', FeedBuilder::NAVIGATION);
+                    continue;
+                }
+                $feed['entries'][] = $this->nav($kind . ':' . $row['value'], (string)($row['label'] ?? $row['value']),
+                    $this->feeds->route('books', [$kind => $row['value']]), $this->count($row['count'], 'book'), FeedBuilder::ACQUISITION);
             }
             return $this->feedResponse($feed);
         }
@@ -326,12 +343,15 @@ class OpdsController extends Controller {
         ];
         $bookSort = $kind === 'series' ? 'series' : ($kind === 'author' ? 'series' : 'title');
         $seriesCounts = $kind === 'author' ? $this->repository->countSeriesByAuthor($uid) : [];
+        // The beginning of what Calibre knows about each
+        $notes = $this->notes->find($uid, $column !== null ? '#' . $column['key'] : $kind, array_map(static fn (array $r): string => (string)$r['value'], $rows));
+        $about = static fn (string $value): string => isset($notes[$value]) ? "\n\n" . mb_strimwidth(str_replace("\n", ' ', $notes[$value]), 0, 300, '…') : '';
         foreach ($rows as $row) {
             $seriesCount = $seriesCounts[$row['value']] ?? 0;
             if ($seriesCount > 0) {
                 // The author's books are divided into series one level down
                 $feed['entries'][] = $this->nav('author:' . $row['value'], $row['value'], $this->feeds->route('author', ['name' => $row['value']]),
-                    $this->count($row['count'], 'book') . ', ' . $this->count($seriesCount, 'series', 'series'), FeedBuilder::NAVIGATION);
+                    $this->count($row['count'], 'book') . ', ' . $this->count($seriesCount, 'series', 'series') . $about((string)$row['value']), FeedBuilder::NAVIGATION);
                 continue;
             }
             $label = Columns::label($column['type'] ?? '', $row['label'] ?? $row['value']);
@@ -340,7 +360,7 @@ class OpdsController extends Controller {
                     $this->count($row['count'], 'book') . ', divided further', FeedBuilder::NAVIGATION);
                 continue;
             }
-            $feed['entries'][] = $this->nav($kind . ':' . $row['value'], $label, $booksOf($row['value'], $bookSort), $this->count($row['count'], 'book'), FeedBuilder::ACQUISITION);
+            $feed['entries'][] = $this->nav($kind . ':' . $row['value'], $label, $booksOf($row['value'], $bookSort), $this->count($row['count'], 'book') . $about((string)$row['value']), FeedBuilder::ACQUISITION);
         }
         return $this->feedResponse($feed);
     }
@@ -375,7 +395,8 @@ class OpdsController extends Controller {
         return $this->feedResponse([
             'id' => 'urn:nextcloud-opds:author:' . sha1($name),
             'title' => $name,
-            'subtitle' => $this->count($books['total'], 'book') . ', ' . $this->count(count($books['series']), 'series', 'series'),
+            'subtitle' => (($note = $this->notes->get($uid, 'author', $name)) !== '' ? $note . "\n\n" : '')
+                . $this->count($books['total'], 'book') . ', ' . $this->count(count($books['series']), 'series', 'series'),
             'kind' => FeedBuilder::NAVIGATION,
             'updated' => $this->config->getLastScan($uid) ?: $this->time->getTime(),
             'self' => $this->feeds->route('author', ['name' => $name]),
@@ -769,7 +790,7 @@ class OpdsController extends Controller {
      */
     private function acquisitionFeed(
         string $uid, BookFilter $filter, string $sort, string $order, int $page, string $title, string $up,
-        array $prependEntries = [], string $routeName = 'books', array $routeParams = [],
+        array $prependEntries = [], string $routeName = 'books', array $routeParams = [], string $note = '',
     ): Response {
         $perPage = $this->config->getPageSize($uid);
         $result = $this->repository->listWorks($uid, $filter, $sort, $order, $perPage, ($page - 1) * $perPage);
@@ -795,7 +816,7 @@ class OpdsController extends Controller {
         $feed = [
             'id' => 'urn:nextcloud-opds:' . $routeName . ':' . sha1(json_encode($params + $base, JSON_THROW_ON_ERROR)),
             'title' => $title,
-            'subtitle' => sprintf('%d books · sorted by %s, %s', $total, strtolower(Config::SORTS[$sort]), $order === 'asc' ? 'ascending' : 'descending'),
+            'subtitle' => ($note !== '' ? $note . "\n\n" : '') . sprintf('%d books · sorted by %s, %s', $total, strtolower(Config::SORTS[$sort]), $order === 'asc' ? 'ascending' : 'descending'),
             'kind' => FeedBuilder::ACQUISITION,
             'updated' => $this->config->getLastScan($uid) ?: $this->time->getTime(),
             'self' => $link($base + ($page > 1 ? ['page' => (string)$page] : [])),
@@ -913,6 +934,9 @@ class OpdsController extends Controller {
         }
         if ($f->saved !== null) {
             $parts[] = 'found by the saved search ' . $f->saved;
+        }
+        if ($f->category !== null) {
+            $parts[] = 'in the user category ' . $f->category;
         }
         if ($f->folder !== null) {
             $parts[] = 'in folder ' . $f->folder;

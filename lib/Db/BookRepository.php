@@ -17,8 +17,8 @@ class BookRepository {
     public const TABLE = 'opds_books';
     public const TERMS = 'opds_terms';
 
-    /** Terms that tell which virtual libraries and saved searches of Calibre find a book; kept by syncSearches() */
-    public const SEARCH_KINDS = ['virtual', 'saved'];
+    /** Terms that tell which virtual libraries, saved searches and user categories of Calibre hold a book; kept by syncSearches() */
+    public const SEARCH_KINDS = ['virtual', 'saved', 'category'];
 
     public const AUTHOR_SEPARATOR = ' & ';
     public const SUBJECT_SEPARATOR = '; ';
@@ -651,7 +651,7 @@ class BookRepository {
     private function applyFilter(IQueryBuilder $qb, string $uid, BookFilter $f): void {
         $qb->where($qb->expr()->eq('b.user_id', $qb->createNamedParameter($uid)));
 
-        $termJoins = [['author', $f->author], ['subject', $f->subject], ['virtual', $f->virtual], ['saved', $f->saved], ['virtual', $f->scope]];
+        $termJoins = [['author', $f->author], ['subject', $f->subject], ['virtual', $f->virtual], ['saved', $f->saved], ['category', $f->category], ['virtual', $f->scope]];
         if ($f->column !== null && $f->column !== '') {
             $termJoins[] = ['#' . $f->column, $f->value];
         }

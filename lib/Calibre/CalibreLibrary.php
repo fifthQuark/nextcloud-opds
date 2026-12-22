@@ -30,6 +30,8 @@ use Psr\Log\LoggerInterface;
  */
 class CalibreLibrary {
     public const DB = 'metadata.db';
+    /** Where Calibre 7 and newer keep notes about authors, tags and so on */
+    public const NOTES = '.calnotes/notes.db';
     private const COVER = 'cover.jpg';
     public const OPF = 'metadata.opf';
     /** What happens to a file whose book is in the library already, see addFile() */
@@ -1193,6 +1195,46 @@ class CalibreLibrary {
             // Only a safety copy; Calibre writes it again because the book is marked as changed
             $this->logger->warning('OPDS: could not write metadata.opf: ' . $e->getMessage(), ['app' => Application::APP_ID]);
         }
+    }
+
+    /**
+     * Changes when the notes of a library change, or the names they belong to.
+     */
+    public function notesVersion(Folder $library): string {
+        return $this->dbFile($library)->getEtag() . '/' . ($this->notesFile($library)?->getEtag() ?? '');
+    }
+
+    /**
+     * The notes of a library, as Calibre stores them: HTML for an item of a field.
+     *
+     * @return list<array{field: string, item: int, doc: string}>
+     */
+    public function readNotes(Folder $library): array {
+        $file = $this->notesFile($library);
+        if ($file === null) {
+            return [];
+        }
+        $path = $this->download($file);
+        try {
+            $db = new Sqlite($path);
+            try {
+                $rows = $db->query("SELECT colname, item, doc FROM notes WHERE doc <> ''");
+            } finally {
+                $db->close();
+            }
+        } finally {
+            $this->cleanup($path);
+        }
+        return array_map(static fn (array $row): array => ['field' => mb_strtolower((string)$row['colname']), 'item' => (int)$row['item'], 'doc' => (string)$row['doc']], $rows);
+    }
+
+    private function notesFile(Folder $library): ?File {
+        try {
+            $node = $library->get(self::NOTES);
+        } catch (NotFoundException $e) {
+            return null;
+        }
+        return $node instanceof File ? $node : null;
     }
 
     private function dbFile(Folder $library): File {
