@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.16.0 – unreleased
+## 1.16.0 – 2026-12-22
 
 * Calibre beta: user categories get a list of their own in the book browser and the OPDS catalog,
   nested as in Calibre. A category holds the books of its authors, tags, series and so on, and of
