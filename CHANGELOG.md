@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.15.0 – unreleased
+## 1.15.0 – 2026-12-22
 
 * Shelves: lists of books that you put together yourself in the book browser, in the order you
   like. Tick a shelf on the page of a book to put the book on it; arrows on the page of the shelf
